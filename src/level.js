@@ -1,0 +1,223 @@
+import { mulberry32, rint, shuffle } from './rng.js';
+
+export const CELL = { EMPTY: 0, SOLID: 1, WOOD: 2, STONE: 3 };
+
+export function levelDims(orientation) {
+  return orientation === 'portrait' ? { w: 12, h: 20 } : { w: 20, h: 12 };
+}
+
+export function enemyCounts(level) {
+  return {
+    tanks: Math.min(1 + Math.floor(level / 2), 5),
+    turrets: Math.min(Math.floor((level + 1) / 2), 4),
+  };
+}
+
+const TURRET_MIN_DIST = 11;
+const TANK_MIN_DIST = 8;
+
+function fill(grid, w, h, sx, sz, passable) {
+  const seen = new Uint8Array(w * h);
+  const stack = [sz * w + sx];
+  seen[sz * w + sx] = 1;
+  let count = 0;
+  while (stack.length) {
+    const k = stack.pop();
+    count++;
+    const x = k % w;
+    const z = (k - x) / w;
+    const nb = [
+      [x + 1, z],
+      [x - 1, z],
+      [x, z + 1],
+      [x, z - 1],
+    ];
+    for (const [nx, nz] of nb) {
+      if (nx < 0 || nz < 0 || nx >= w || nz >= h) continue;
+      const nk = nz * w + nx;
+      if (seen[nk] || !passable(grid[nk], nk)) continue;
+      seen[nk] = 1;
+      stack.push(nk);
+    }
+  }
+  return { seen, count };
+}
+
+function pickKind(rng) {
+  const r = rng();
+  if (r < 0.55) return CELL.SOLID;
+  if (r < 0.8) return CELL.WOOD;
+  return CELL.STONE;
+}
+
+// Returns list of [dx, dz, kind] for a random block piece.
+function randomPiece(rng) {
+  const horizontal = rng() < 0.5;
+  const mk = (len, kindFn) => {
+    const cells = [];
+    for (let i = 0; i < len; i++) cells.push(horizontal ? [i, 0, kindFn(i)] : [0, i, kindFn(i)]);
+    return cells;
+  };
+  const r = rng();
+  if (r < 0.28) {
+    const kind = pickKind(rng);
+    return [[0, 0, kind]];
+  }
+  if (r < 0.5) {
+    const kind = pickKind(rng);
+    return mk(2, () => kind);
+  }
+  if (r < 0.62) {
+    const kind = pickKind(rng);
+    return mk(3, () => kind);
+  }
+  if (r < 0.72) {
+    const kind = pickKind(rng);
+    return [
+      [0, 0, kind],
+      [1, 0, kind],
+      [0, 1, kind],
+      [1, 1, kind],
+    ];
+  }
+  if (r < 0.8) {
+    const kind = pickKind(rng);
+    return [
+      [0, 0, kind],
+      [1, 0, kind],
+      [0, 1, kind],
+    ];
+  }
+  // wall with breakable gates
+  const len = rint(rng, 4, 7);
+  const gates = new Set();
+  const gateCount = rint(rng, 1, 2);
+  for (let g = 0; g < gateCount; g++) gates.add(rint(rng, 1, len - 2));
+  const gateKind = rng() < 0.6 ? CELL.WOOD : CELL.STONE;
+  return mk(len, (i) => (gates.has(i) ? gateKind : CELL.SOLID));
+}
+
+function tryGenerate(rng, w, h, orientation, level, density) {
+  const grid = new Uint8Array(w * h);
+  const idx = (x, z) => z * w + x;
+  const reserved = new Uint8Array(w * h);
+
+  // Player start
+  let px;
+  let pz;
+  if (orientation === 'portrait') {
+    px = rint(rng, 2, w - 3);
+    pz = h - 2;
+  } else {
+    const corners = [
+      [1, 1],
+      [w - 2, 1],
+      [1, h - 2],
+      [w - 2, h - 2],
+    ];
+    [px, pz] = corners[rint(rng, 0, 3)];
+  }
+  for (let dz = -1; dz <= 1; dz++)
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = px + dx;
+      const z = pz + dz;
+      if (x >= 0 && z >= 0 && x < w && z < h) reserved[idx(x, z)] = 1;
+    }
+
+  // Blocks
+  const target = Math.round(w * h * (0.12 + 0.012 * Math.min(level, 8)) * density);
+  let placed = 0;
+  for (let iter = 0; iter < 400 && placed < target; iter++) {
+    const piece = randomPiece(rng);
+    const ox = rint(rng, 0, w - 1);
+    const oz = rint(rng, 0, h - 1);
+    let ok = true;
+    for (const [dx, dz] of piece) {
+      const x = ox + dx;
+      const z = oz + dz;
+      if (x >= w || z >= h || grid[idx(x, z)] || reserved[idx(x, z)]) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    for (const [dx, dz, kind] of piece) grid[idx(ox + dx, oz + dz)] = kind;
+    placed += piece.length;
+  }
+
+  // Enemies
+  const { tanks, turrets } = enemyCounts(level);
+  const enemies = [];
+  const free = [];
+  for (let z = 0; z < h; z++)
+    for (let x = 0; x < w; x++) if (!grid[idx(x, z)] && !reserved[idx(x, z)]) free.push([x, z]);
+  shuffle(rng, free);
+
+  const place = (type, minDist, maxRow) => {
+    for (const [x, z] of free) {
+      if (maxRow != null && z > maxRow) continue;
+      if (Math.hypot(x - px, z - pz) < minDist) continue;
+      if (enemies.some((e) => Math.hypot(e.cx - x, e.cz - z) < 2.5)) continue;
+      if (type === 'tank') {
+        let open = 0;
+        for (const [dx, dz] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = x + dx;
+          const nz = z + dz;
+          if (nx >= 0 && nz >= 0 && nx < w && nz < h && !grid[idx(nx, nz)]) open++;
+        }
+        if (open < 2) continue;
+      }
+      enemies.push({ type, cx: x, cz: z });
+      return true;
+    }
+    return false;
+  };
+
+  const portrait = orientation === 'portrait';
+  for (let i = 0; i < turrets; i++) if (!place('turret', TURRET_MIN_DIST, portrait ? 7 : null)) return null;
+  for (let i = 0; i < tanks; i++) if (!place('tank', TANK_MIN_DIST, portrait ? 9 : null)) return null;
+
+  // Reachability: everything reachable (destructible blocks may be broken, solid never).
+  const reach = fill(grid, w, h, px, pz, (v) => v !== CELL.SOLID);
+  for (const e of enemies) if (!reach.seen[idx(e.cx, e.cz)]) return null;
+
+  // Player must not be sealed in a tiny pocket; tanks need room to roam without breaking anything.
+  const openPlayer = fill(grid, w, h, px, pz, (v) => v === CELL.EMPTY);
+  if (openPlayer.count < 14) return null;
+  for (const e of enemies) {
+    if (e.type !== 'tank') continue;
+    const turretCells = new Set(enemies.filter((o) => o.type === 'turret').map((o) => idx(o.cx, o.cz)));
+    const region = fill(grid, w, h, e.cx, e.cz, (v, k) => v === CELL.EMPTY && !turretCells.has(k));
+    if (region.count < 16) return null;
+  }
+
+  const facing = portrait ? -Math.PI / 2 : Math.atan2(h / 2 - pz, w / 2 - px);
+  return { grid, player: { cx: px, cz: pz, facing }, enemies };
+}
+
+export function generateLevel({ seed, orientation = 'landscape', level = 1 }) {
+  const { w, h } = levelDims(orientation);
+  let result = null;
+  let attempt = 0;
+  for (; attempt < 400 && !result; attempt++) {
+    const rng = mulberry32((seed ^ Math.imul(attempt + 1, 0x9e3779b1)) >>> 0);
+    result = tryGenerate(rng, w, h, orientation, level, 1);
+  }
+  // Fallback: sparse arena (practically always succeeds)
+  for (let k = 0; k < 100 && !result; k++, attempt++) {
+    const rng = mulberry32((seed ^ Math.imul(attempt + 1, 0x85ebca6b)) >>> 0);
+    result = tryGenerate(rng, w, h, orientation, level, 0.3);
+  }
+  if (!result) throw new Error('Level generation failed for seed ' + seed);
+
+  const sr = mulberry32((seed ^ 0x51ed270b) >>> 0);
+  const styles = new Uint8Array(w * h);
+  for (let i = 0; i < styles.length; i++) styles[i] = Math.floor(sr() * 256);
+
+  return { seed, orientation, level, w, h, attempt, styles, ...result };
+}

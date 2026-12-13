@@ -1,0 +1,394 @@
+import { CELL } from './level.js';
+import { PLAYER, TANK, TURRET, BULLET, DAMAGE, DIFFICULTIES, START_DELAY } from './config.js';
+import { angleDiff, rotateToward } from './math.js';
+import { mulberry32 } from './rng.js';
+import { moveBullet } from './bullet.js';
+import { makeBrain, updateTank, updateTurret, scanTurret, predictBullets } from './ai.js';
+
+export class World {
+  constructor(level, difficultyKey = 'mittel', { idle = false } = {}) {
+    this.level = level;
+    this.w = level.w;
+    this.h = level.h;
+    this.grid = Uint8Array.from(level.grid);
+    this.blockHp = new Uint8Array(this.w * this.h);
+    for (let i = 0; i < this.grid.length; i++) {
+      this.blockHp[i] = this.grid[i] === CELL.WOOD ? 1 : this.grid[i] === CELL.STONE ? 2 : 0;
+    }
+    this.diffKey = difficultyKey;
+    this.diff = DIFFICULTIES[difficultyKey];
+    this.idle = idle;
+    this.entities = [];
+    this.bullets = [];
+    this.events = [];
+    this.nextId = 1;
+    this.clock = 0;
+    this.startDelay = idle ? 0 : START_DELAY;
+    this.state = 'playing';
+    this.outcome = null;
+    this.endTimer = 0;
+    this.stats = { hits: 0, kills: 0, time: 0 };
+    this.rng = mulberry32((level.seed ^ 0xa5a5a5a5) >>> 0);
+    this.predicted = [];
+    this.predTimer = 0;
+
+    const pl = level.player;
+    this.player = this.spawn('player', pl.cx + 0.5, pl.cz + 0.5, pl.facing, 0);
+    let ci = 0;
+    for (const en of level.enemies) {
+      this.spawn(en.type, en.cx + 0.5, en.cz + 0.5, this.rng() * Math.PI * 2, ci++);
+    }
+  }
+
+  spawn(kind, x, z, facing, colorIdx) {
+    const isTurret = kind === 'turret';
+    const e = {
+      id: this.nextId++,
+      kind,
+      team: kind === 'player' ? 'player' : 'enemy',
+      x,
+      z,
+      hull: facing,
+      turret: facing,
+      hp: kind === 'player' ? PLAYER.hp : isTurret ? TURRET.hp : TANK.hp,
+      maxHp: kind === 'player' ? PLAYER.hp : isTurret ? TURRET.hp : TANK.hp,
+      radius: kind === 'player' ? PLAYER.radius : isTurret ? TURRET.radius : TANK.radius,
+      cooldown: 0,
+      alive: true,
+      flash: 0,
+      trav: 0,
+      colorIdx,
+      brain: kind === 'player' ? null : makeBrain(kind, this.rng),
+    };
+    this.entities.push(e);
+    return e;
+  }
+
+  // ---- grid helpers ----
+  cellValue(i, j) {
+    if (i < 0 || j < 0 || i >= this.w || j >= this.h) return CELL.SOLID;
+    return this.grid[j * this.w + i];
+  }
+
+  isSolid(i, j) {
+    return this.cellValue(i, j) !== CELL.EMPTY;
+  }
+
+  hasLOS(ax, az, bx, bz) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    const n = Math.ceil(dist / 0.1);
+    for (let k = 1; k < n; k++) {
+      const t = k / n;
+      if (this.isSolid(Math.floor(ax + dx * t), Math.floor(az + dz * t))) return false;
+    }
+    return true;
+  }
+
+  enemies() {
+    return this.entities.filter((e) => e.team === 'enemy' && e.alive);
+  }
+
+  // ---- pathfinding (cells that are empty and not occupied by a turret) ----
+  bfs(sx, sz) {
+    const { w, h } = this;
+    const dist = new Int16Array(w * h).fill(-1);
+    const prev = new Int16Array(w * h).fill(-1);
+    const blocked = new Uint8Array(w * h);
+    for (let i = 0; i < blocked.length; i++) blocked[i] = this.grid[i] !== CELL.EMPTY ? 1 : 0;
+    for (const e of this.entities) {
+      if (e.kind === 'turret' && e.alive) blocked[Math.floor(e.z) * w + Math.floor(e.x)] = 1;
+    }
+    if (sx < 0 || sz < 0 || sx >= w || sz >= h) return { dist, prev };
+    const queue = [sz * w + sx];
+    dist[queue[0]] = 0;
+    for (let qi = 0; qi < queue.length; qi++) {
+      const k = queue[qi];
+      const x = k % w;
+      const z = (k - x) / w;
+      const nb = [
+        [x + 1, z],
+        [x - 1, z],
+        [x, z + 1],
+        [x, z - 1],
+      ];
+      for (const [nx, nz] of nb) {
+        if (nx < 0 || nz < 0 || nx >= w || nz >= h) continue;
+        const nk = nz * w + nx;
+        if (dist[nk] !== -1) continue;
+        // allow the target cell even if it is the player's (empty) cell; blocked cells never
+        if (blocked[nk]) continue;
+        dist[nk] = dist[k] + 1;
+        prev[nk] = k;
+        queue.push(nk);
+      }
+    }
+    return { dist, prev };
+  }
+
+  pathFromBfs(bfs, tx, tz) {
+    const { w } = this;
+    let k = tz * w + tx;
+    if (tx < 0 || tz < 0 || tx >= w || tz >= this.h || bfs.dist[k] < 0) return null;
+    const path = [];
+    while (bfs.dist[k] > 0) {
+      path.push({ x: (k % w) + 0.5, z: Math.floor(k / w) + 0.5 });
+      k = bfs.prev[k];
+    }
+    path.reverse();
+    return path;
+  }
+
+  // ---- collision ----
+  blockedAt(e, x, z) {
+    const r = e.radius;
+    const i0 = Math.floor(x - r);
+    const i1 = Math.floor(x + r);
+    const j0 = Math.floor(z - r);
+    const j1 = Math.floor(z + r);
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        if (!this.isSolid(i, j)) continue;
+        const cx = Math.max(i, Math.min(x, i + 1));
+        const cz = Math.max(j, Math.min(z, j + 1));
+        const dx = x - cx;
+        const dz = z - cz;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+    }
+    for (const o of this.entities) {
+      if (o === e || !o.alive) continue;
+      const rr = e.radius + o.radius;
+      const d2 = (x - o.x) * (x - o.x) + (z - o.z) * (z - o.z);
+      if (d2 < rr * rr) {
+        const cur = (e.x - o.x) * (e.x - o.x) + (e.z - o.z) * (e.z - o.z);
+        if (d2 < cur) return true;
+      }
+    }
+    return false;
+  }
+
+  moveEntity(e, dx, dz) {
+    const ox = e.x;
+    const oz = e.z;
+    if (dx !== 0 && !this.blockedAt(e, e.x + dx, e.z)) e.x += dx;
+    if (dz !== 0 && !this.blockedAt(e, e.x, e.z + dz)) e.z += dz;
+    return Math.hypot(e.x - ox, e.z - oz);
+  }
+
+  drive(e, dx, dz, speed, dt, turn, allowReverse = false) {
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) return 0;
+    let target = Math.atan2(dz, dx);
+    let dir = 1;
+    if (allowReverse && Math.abs(angleDiff(e.hull, target)) > Math.PI * 0.6) {
+      target += Math.PI;
+      dir = -1;
+    }
+    e.hull = rotateToward(e.hull, target, turn * dt);
+    const f = Math.max(0, Math.cos(angleDiff(e.hull, target)));
+    const sp = speed * f * (dir < 0 ? 0.75 : 1) * dt * dir;
+    const moved = this.moveEntity(e, Math.cos(e.hull) * sp, Math.sin(e.hull) * sp);
+    e.trav += moved;
+    if (e.trav > 0.34) {
+      e.trav -= 0.34;
+      this.events.push({ type: 'click', x: e.x, z: e.z, team: e.team });
+    }
+    return moved;
+  }
+
+  // ---- shooting ----
+  tryFire(e) {
+    const isP = e === this.player;
+    if (e.cooldown > 0 || !e.alive) return false;
+    const maxB = isP ? PLAYER.maxBullets : this.diff.maxBullets;
+    let n = 0;
+    for (const b of this.bullets) if (b.alive && b.owner === e.id) n++;
+    if (n >= maxB) return false;
+    const speed = isP ? PLAYER.bulletSpeed : this.diff.bulletSpeed;
+    const dx = Math.cos(e.turret);
+    const dz = Math.sin(e.turret);
+    let off = 0.45;
+    if (this.isSolid(Math.floor(e.x + dx * off), Math.floor(e.z + dz * off))) off = 0.25;
+    this.bullets.push({
+      id: this.nextId++,
+      owner: e.id,
+      team: e.team,
+      x: e.x + dx * off,
+      z: e.z + dz * off,
+      vx: dx * speed,
+      vz: dz * speed,
+      speed,
+      bounces: 0,
+      age: 0,
+      alive: true,
+    });
+    e.cooldown = isP ? PLAYER.cooldown : this.diff.fireCd;
+    this.events.push({ type: 'shot', x: e.x + dx * 0.5, z: e.z + dz * 0.5, team: e.team });
+    return true;
+  }
+
+  damageBlock(i, j) {
+    const k = j * this.w + i;
+    this.blockHp[k]--;
+    if (this.blockHp[k] <= 0) {
+      const kind = this.grid[k];
+      this.grid[k] = CELL.EMPTY;
+      this.events.push({ type: 'blockBreak', i, j, kind });
+    } else {
+      this.events.push({ type: 'blockDamage', i, j, kind: this.grid[k] });
+    }
+  }
+
+  hitEntity(e, b) {
+    let dmg = 1;
+    let side = 'turret';
+    if (e.kind !== 'turret') {
+      const dot = (b.vx * Math.cos(e.hull) + b.vz * Math.sin(e.hull)) / b.speed;
+      if (dot < -Math.SQRT1_2) {
+        dmg = DAMAGE.front;
+        side = 'front';
+      } else if (dot > Math.SQRT1_2) {
+        dmg = DAMAGE.rear;
+        side = 'rear';
+      } else {
+        dmg = DAMAGE.side;
+        side = 'side';
+      }
+    }
+    e.hp = Math.max(0, e.hp - dmg);
+    e.flash = 0.18;
+    if (b.team === 'player' && e.team === 'enemy') this.stats.hits++;
+    this.events.push({ type: 'hit', id: e.id, x: e.x, z: e.z, dmg, side, team: e.team, hp: e.hp });
+    if (e.hp <= 0) {
+      e.alive = false;
+      if (e.team === 'enemy') this.stats.kills++;
+      this.events.push({ type: 'kill', id: e.id, kind: e.kind, x: e.x, z: e.z, team: e.team, colorIdx: e.colorIdx });
+    }
+  }
+
+  stepBullets(dt) {
+    const out = {};
+    for (const b of this.bullets) {
+      if (!b.alive) continue;
+      b.age += dt;
+      const n = Math.max(1, Math.ceil((b.speed * dt) / 0.08));
+      const h = dt / n;
+      for (let s = 0; s < n && b.alive; s++) {
+        const r = moveBullet(this, b, h, out);
+        if (r === 1) {
+          if (b.bounces >= BULLET.maxBounces) {
+            b.alive = false;
+            this.events.push({ type: 'pling', x: b.x, z: b.z, final: true });
+          } else {
+            b.bounces++;
+            this.events.push({ type: 'pling', x: b.x, z: b.z, final: false });
+          }
+          continue;
+        }
+        if (r === 2) {
+          b.alive = false;
+          this.damageBlock(out.i, out.j);
+          continue;
+        }
+        for (const e of this.entities) {
+          if (!e.alive) continue;
+          if (b.team === 'enemy' && e.team !== 'player') continue;
+          if (e === this.player) {
+            if (this.outcome === 'won') continue;
+            if (b.team === 'player' && (b.bounces < 1 || b.age < 0.15)) continue;
+          }
+          const rr = e.radius + BULLET.radius;
+          const dx = b.x - e.x;
+          const dz = b.z - e.z;
+          if (dx * dx + dz * dz < rr * rr) {
+            b.alive = false;
+            this.hitEntity(e, b);
+            break;
+          }
+        }
+      }
+    }
+    // bullet vs bullet (opposing teams)
+    for (let i = 0; i < this.bullets.length; i++) {
+      const a = this.bullets[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < this.bullets.length; j++) {
+        const c = this.bullets[j];
+        if (!c.alive || a.team === c.team) continue;
+        if ((a.x - c.x) ** 2 + (a.z - c.z) ** 2 < 0.2 * 0.2) {
+          a.alive = false;
+          c.alive = false;
+          this.events.push({ type: 'clash', x: (a.x + c.x) / 2, z: (a.z + c.z) / 2 });
+          break;
+        }
+      }
+    }
+    this.bullets = this.bullets.filter((b) => b.alive);
+  }
+
+  // ---- main step ----
+  step(dt, input = {}) {
+    if (this.state !== 'playing') return;
+    this.clock += dt;
+    const P = this.player;
+    const active = this.startDelay <= 0;
+    if (!active) this.startDelay -= dt;
+    else if (!this.idle && !this.outcome) this.stats.time += dt;
+
+    for (const e of this.entities) {
+      if (e.cooldown > 0) e.cooldown -= dt;
+      if (e.flash > 0) e.flash -= dt;
+    }
+
+    if (this.idle) {
+      for (const e of this.entities) if (e.kind === 'turret') scanTurret(e, dt);
+      return;
+    }
+
+    if (P.alive) {
+      if (input.moveX || input.moveZ) this.drive(P, input.moveX, input.moveZ, PLAYER.speed, dt, PLAYER.hullTurn);
+      if (input.aimAngle != null) P.turret = input.aimAngle;
+      if (input.fire) this.tryFire(P);
+    }
+
+    if (active) {
+      for (const e of this.entities) {
+        if (!e.alive || e === P) continue;
+        if (e.kind === 'turret') updateTurret(this, e, dt);
+        else updateTank(this, e, dt);
+      }
+    }
+
+    this.predTimer -= dt;
+    if (this.predTimer <= 0) {
+      this.predTimer = 0.1;
+      this.predicted = predictBullets(this);
+    }
+
+    this.stepBullets(dt);
+    this.entities = this.entities.filter((e) => e.alive);
+
+    if (!this.outcome) {
+      if (!P.alive) {
+        this.outcome = 'lost';
+        this.endTimer = 1.0;
+      } else if (this.enemies().length === 0) {
+        this.outcome = 'won';
+        this.endTimer = 0.9;
+      }
+    } else {
+      this.endTimer -= dt;
+      if (this.endTimer <= 0) {
+        this.state = this.outcome;
+        this.events.push({ type: this.outcome });
+      }
+    }
+  }
+}
+
+export function levelScore(stats, heartsLeft) {
+  const timeBonus = Math.max(0, Math.round(90 - stats.time)) * 5;
+  return stats.hits * 100 + heartsLeft * 100 + timeBonus;
+}
