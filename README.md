@@ -1,4 +1,4 @@
-# Tiny Tanks v0.1.1
+# Tiny Tanks v0.1.2
 
 3D-Panzerspiel als PWA (Three.js + Vite). Spielzeug-Optik mit Bauklötzen auf Holzboden, Einzelspieler.
 

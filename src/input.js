@@ -15,6 +15,8 @@ export class Input {
     this.dpad = { id: null, x: 0, z: 0 };
     this.aim = { id: null, angle: null };
     this.fireBtn = { id: null };
+    this.fireUntil = 0;
+    this.zone = 0.45;
 
     this.onPause = () => {};
 
@@ -81,31 +83,31 @@ export class Input {
       knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
     };
 
-    // Stick. "single": turret follows the drag direction freely, the hull drives in 4 directions
-    // (with hysteresis so it does not flicker at the diagonals). "dual": 8-way driving only.
+    // Drive stick modes (data-controls on #touch):
+    //  single: turret follows the drag direction, hull drives in 4 directions.
+    //  zone:   like single, but the inner zone only aims (no driving), the outer ring also drives.
+    //  fire:   stick only drives (4 directions); aiming/firing is done by the second stick.
+    // The hull direction uses hysteresis so it does not flicker at the diagonals.
+    const HALF = Math.PI / 2;
     const dpadUpdate = (e) => {
       const { dx, dy, len, rad } = stickVec(this.dpadEl, e);
       setKnob(this.dpadKnob, dx, dy, rad);
-      if (len < rad * 0.22) {
+      const mode = this.root.dataset.controls;
+      const a = Math.atan2(dy, dx);
+      const dead = rad * 0.2;
+      const driveFrom = mode === 'zone' ? rad * this.zone : dead;
+      if (len >= dead && mode !== 'fire') this.aim.angle = a;
+      if (len < driveFrom) {
         this.dpad.x = 0;
         this.dpad.z = 0;
         this.dpad.card = null;
         return;
       }
-      const a = Math.atan2(dy, dx);
-      if (this.root.dataset.controls === 'single') {
-        this.aim.angle = a;
-        const HALF = Math.PI / 2;
-        let c = this.dpad.card;
-        if (c == null || Math.abs(angleDiff(a, c * HALF)) > Math.PI * 0.3) c = ((Math.round(a / HALF) % 4) + 4) % 4;
-        this.dpad.card = c;
-        this.dpad.x = Math.round(Math.cos(c * HALF));
-        this.dpad.z = Math.round(Math.sin(c * HALF));
-        return;
-      }
-      const snap = Math.round(a / (Math.PI / 4)) * (Math.PI / 4);
-      this.dpad.x = Math.round(Math.cos(snap) * 1000) / 1000;
-      this.dpad.z = Math.round(Math.sin(snap) * 1000) / 1000;
+      let c = this.dpad.card;
+      if (c == null || Math.abs(angleDiff(a, c * HALF)) > Math.PI * 0.3) c = ((Math.round(a / HALF) % 4) + 4) % 4;
+      this.dpad.card = c;
+      this.dpad.x = Math.round(Math.cos(c * HALF));
+      this.dpad.z = Math.round(Math.sin(c * HALF));
     };
     this.dpadEl.addEventListener('pointerdown', (e) => {
       this.touchMode = true;
@@ -126,11 +128,14 @@ export class Input {
     this.dpadEl.addEventListener('pointerup', dpadEnd);
     this.dpadEl.addEventListener('pointercancel', dpadEnd);
 
-    // Aim stick: free rotation
+    // Aim stick ("fire" mode): free rotation, the shot is released when the finger is lifted.
+    // Lifting inside the small centre zone cancels the shot.
     const aimUpdate = (e) => {
       const { dx, dy, len, rad } = stickVec(this.aimEl, e);
       setKnob(this.aimKnob, dx, dy, rad);
       if (len > rad * 0.18) this.aim.angle = Math.atan2(dy, dx);
+      this.aim.armed = len > rad * 0.3;
+      this.aimEl.classList.toggle('armed', this.aim.armed);
     };
     this.aimEl.addEventListener('pointerdown', (e) => {
       this.touchMode = true;
@@ -145,7 +150,10 @@ export class Input {
     });
     const aimEnd = (e) => {
       if (e.pointerId !== this.aim.id) return;
+      if (e.type === 'pointerup' && this.aim.armed) this.fireUntil = performance.now() + 600;
       this.aim.id = null; // keep last angle
+      this.aim.armed = false;
+      this.aimEl.classList.remove('armed');
       this.aimKnob.style.transform = 'translate(0,0)';
     };
     this.aimEl.addEventListener('pointerup', aimEnd);
@@ -176,8 +184,10 @@ export class Input {
     this.keys.clear();
     this.mouse.down = false;
     this.dpad = { id: null, x: 0, z: 0, card: null };
-    this.aim = { id: null, angle: this.aim.angle };
+    this.aim = { id: null, angle: this.aim.angle, armed: false };
+    this.aimEl.classList.remove('armed');
     this.fireBtn = { id: null };
+    this.fireUntil = 0;
     this.dpadKnob.style.transform = 'translate(0,0)';
     this.aimKnob.style.transform = 'translate(0,0)';
     this.fireEl.classList.remove('down');
@@ -206,7 +216,7 @@ export class Input {
       const p = this.renderer.screenToGround(this.mouse.x, this.mouse.y);
       if (p) aim = Math.atan2(p.z - player.z, p.x - player.x);
     }
-    const fire = this.mouse.down || this.fireBtn.id != null;
+    const fire = this.mouse.down || this.fireBtn.id != null || performance.now() < this.fireUntil;
     return { moveX: mx, moveZ: mz, aimAngle: aim, fire };
   }
 }
@@ -217,6 +227,6 @@ export function applyTouchLayout(root, s) {
   root.style.setProperty('--ctl-margin', s.margin + 'px');
   root.style.setProperty('--ctl-gap', s.gap + 'px');
   root.dataset.side = s.stickSide; // 'left' | 'right'
-  root.dataset.order = s.order; // 'move-first' | 'aim-first'
-  root.dataset.controls = s.controls; // 'single' | 'dual'
+  root.dataset.controls = s.controls; // 'single' | 'zone' | 'fire'
+  root.style.setProperty('--zone', String(s.zone));
 }

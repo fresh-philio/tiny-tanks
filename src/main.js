@@ -152,8 +152,11 @@ function syncSettingsUi() {
   setSeg('#seg-speed', 'v', settings.speed);
   setSeg('#seg-controls', 'v', settings.controls);
   setSeg('#seg-side', 'v', settings.stickSide);
-  setSeg('#seg-order', 'v', settings.order);
-  $('#seg-order').closest('.row').classList.toggle('hidden', settings.controls === 'single');
+  $('#set-zone').value = settings.zone;
+  $('#row-zone').classList.toggle('hidden', settings.controls !== 'zone');
+  $('#controls-hint').textContent = CONTROL_HINTS[settings.controls];
+  $('#side-label').textContent = settings.controls === 'fire' ? 'Fahr-Stick' : 'Stick-Seite';
+  input.zone = settings.zone;
   $('#set-scale').value = settings.scale;
   $('#set-gap').value = settings.gap;
   $('#set-margin').value = settings.margin;
@@ -189,6 +192,12 @@ function renderScores(diff, highlight) {
   });
 }
 
+const CONTROL_HINTS = {
+  single: 'Ein Stick zum Fahren und Zielen, Schießen mit dem Feuer-Button.',
+  zone: 'Wie Ein Stick, aber in der Mitte nur Zielen. Erst weiter außen fährt der Panzer.',
+  fire: 'Links fahren, rechts zielen. Beim Loslassen des Ziel-Sticks wird geschossen (Loslassen in der Mitte bricht ab).',
+};
+
 let settingsReturn = 'menu';
 document.addEventListener('click', (ev) => {
   const t = ev.target.closest('button, input');
@@ -217,11 +226,6 @@ document.addEventListener('click', (ev) => {
   }
   if (t.closest('#seg-side')) {
     settings.stickSide = t.dataset.v;
-    persist();
-    return;
-  }
-  if (t.closest('#seg-order')) {
-    settings.order = t.dataset.v;
     persist();
     return;
   }
@@ -296,7 +300,7 @@ $('#set-aim').addEventListener('change', (e) => {
   settings.aimDots = e.target.checked;
   persist();
 });
-for (const [id, key] of [['#set-scale', 'scale'], ['#set-gap', 'gap'], ['#set-margin', 'margin']]) {
+for (const [id, key] of [['#set-zone', 'zone'], ['#set-scale', 'scale'], ['#set-gap', 'gap'], ['#set-margin', 'margin']]) {
   $(id).addEventListener('input', (e) => {
     settings[key] = Number(e.target.value);
     persist();

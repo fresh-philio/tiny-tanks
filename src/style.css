@@ -45,12 +45,20 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #touch[data-side="left"] #fire-wrap { right: calc(var(--ctl-margin) + var(--sar)); }
 #touch[data-side="right"] #sticks { right: calc(var(--ctl-margin) + var(--sar)); }
 #touch[data-side="right"] #fire-wrap { left: calc(var(--ctl-margin) + var(--sal)); }
-#touch[data-order="aim-first"] #sticks { flex-direction: row-reverse; }
 .pad { pointer-events: auto; position: relative; width: var(--pad); height: var(--pad); border-radius: 50%;
   background: rgba(70,50,20,0.10); border: 0; box-shadow: none; touch-action: none; }
-#touch[data-controls="single"] #aimstick { display: none; }
-#touch[data-controls="single"] #dpad { width: calc(var(--pad) * 1.18); height: calc(var(--pad) * 1.18); }
-#touch[data-controls="single"] .arrows { display: none; }
+#touch:not([data-controls="fire"]) #aimstick { display: none; }
+#touch:not([data-controls="fire"]) #dpad { width: calc(var(--pad) * 1.18); height: calc(var(--pad) * 1.18); }
+#touch:not([data-controls="fire"]) .arrows { display: none; }
+.zonering { display: none; position: absolute; left: 50%; top: 50%; width: calc(var(--zone, 0.45) * 100%); height: calc(var(--zone, 0.45) * 100%);
+  transform: translate(-50%, -50%); border-radius: 50%; border: 2px dashed rgba(74,58,34,0.28); pointer-events: none; }
+#touch[data-controls="zone"] .zonering { display: block; }
+/* fire-stick mode: drive stick and aim stick sit in opposite corners, no fire button */
+#touch[data-controls="fire"][data-side] #sticks { left: calc(var(--ctl-margin) + var(--sal)); right: calc(var(--ctl-margin) + var(--sar)); justify-content: space-between; }
+#touch[data-controls="fire"][data-side="right"] #sticks { flex-direction: row-reverse; }
+#touch[data-controls="fire"] #fire-wrap { display: none; }
+#aimstick.armed { background: rgba(229,87,46,0.22); }
+#aimstick.armed .knob.aim { background: rgba(229,87,46,0.95); }
 .pad .knob { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; margin: -23% 0 0 -23%; border-radius: 50%;
   background: rgba(59,125,216,0.7); border: 0; transition: transform 0.04s linear; }
 .pad .knob.aim { background: rgba(229,87,46,0.7); }
@@ -111,3 +119,5 @@ body.previewing #touch { display: block !important; }
 .legend b { font-size: 13px; opacity: 0.7; }
 .legend span { display: flex; align-items: center; gap: 8px; }
 .legend i { width: 14px; height: 14px; border-radius: 4px; flex: none; border: 2px solid #fff; box-shadow: 0 1px 0 rgba(0,0,0,0.25); }
+
+.hint { margin: -4px 0 2px; font-size: 12px; opacity: 0.65; text-align: left; line-height: 1.35; }

@@ -20,18 +20,20 @@ export function save(key, value) {
 export const DEFAULT_SETTINGS = {
   difficulty: 'mittel',
   speed: 'normal',
-  controls: 'single', // 'single' = one stick for driving and aiming, 'dual' = separate aim stick
+  controls: 'single', // 'single' = one stick (drive + aim), 'zone' = one stick with aim-only centre, 'fire' = drive stick + aim stick that fires on release
+  zone: 0.45, // size of the aim-only centre zone (share of the stick radius) in 'zone' mode
   muted: false,
   aimDots: true,
   scale: 1,
   gap: 0,
   margin: 16,
-  stickSide: 'left', // side of the two sticks; the fire button goes to the other side
-  order: 'move-first', // left-to-right order of the two sticks ('aim-first' swaps them)
+  stickSide: 'left', // single/zone: stick side (fire button opposite); fire: drive stick side (aim stick opposite)
 };
 
 export function loadSettings() {
-  return { ...DEFAULT_SETTINGS, ...load('settings', {}) };
+  const s = { ...DEFAULT_SETTINGS, ...load('settings', {}) };
+  if (!['single', 'zone', 'fire'].includes(s.controls)) s.controls = 'single'; // migrates the old 'dual' value
+  return s;
 }
 
 export function saveSettings(s) {

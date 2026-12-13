@@ -1,4 +1,4 @@
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 
 export const SIM_DT = 1 / 60;
 export const START_DELAY = 1.4;

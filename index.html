@@ -27,7 +27,7 @@
 
   <div id="touch" class="hidden" data-side="left" data-order="move-first">
     <div id="sticks">
-      <div id="dpad" class="pad"><div class="arrows"><i>▲</i><i>▶</i><i>▼</i><i>◀</i></div><div id="dpad-knob" class="knob"></div></div>
+      <div id="dpad" class="pad"><div class="arrows"><i>▲</i><i>▶</i><i>▼</i><i>◀</i></div><div class="zonering"></div><div id="dpad-knob" class="knob"></div></div>
       <div id="aimstick" class="pad"><div class="reticle"></div><div id="aim-knob" class="knob aim"></div></div>
     </div>
     <div id="fire-wrap"><button id="fire" aria-label="Schießen"><span>FEUER</span></button></div>
@@ -61,11 +61,11 @@
       <label class="row"><span>Zielpunkte anzeigen</span><input type="checkbox" id="set-aim" /></label>
       <h3>Touch-Steuerung</h3>
       <div class="row"><span>Modus</span>
-        <div class="seg small" id="seg-controls"><button data-v="single">Ein Stick</button><button data-v="dual">Zwei Sticks</button></div></div>
-      <div class="row"><span>Sticks</span>
+        <div class="seg small" id="seg-controls"><button data-v="single">Ein Stick</button><button data-v="zone">Totzone</button><button data-v="fire">Feuer-Stick</button></div></div>
+      <p class="hint" id="controls-hint"></p>
+      <div class="row"><span id="side-label">Seite</span>
         <div class="seg small" id="seg-side"><button data-v="left">Links</button><button data-v="right">Rechts</button></div></div>
-      <div class="row"><span>Reihenfolge</span>
-        <div class="seg small" id="seg-order"><button data-v="move-first">Fahren zuerst</button><button data-v="aim-first">Zielen zuerst</button></div></div>
+      <label class="row" id="row-zone"><span>Totzone</span><input type="range" id="set-zone" min="0.25" max="0.65" step="0.05" /></label>
       <label class="row"><span>Größe</span><input type="range" id="set-scale" min="0.7" max="1.4" step="0.05" /></label>
       <label class="row"><span>Abstand</span><input type="range" id="set-gap" min="0" max="60" step="2" /></label>
       <label class="row"><span>Randabstand</span><input type="range" id="set-margin" min="6" max="80" step="2" /></label>
