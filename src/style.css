@@ -47,20 +47,23 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #touch[data-side="right"] #fire-wrap { left: calc(var(--ctl-margin) + var(--sal)); }
 #touch[data-order="aim-first"] #sticks { flex-direction: row-reverse; }
 .pad { pointer-events: auto; position: relative; width: var(--pad); height: var(--pad); border-radius: 50%;
-  background: rgba(255,248,232,0.55); border: 3px solid rgba(255,255,255,0.85); box-shadow: 0 3px 0 rgba(120,85,40,0.25); touch-action: none; }
+  background: rgba(70,50,20,0.10); border: 0; box-shadow: none; touch-action: none; }
+#touch[data-controls="single"] #aimstick { display: none; }
+#touch[data-controls="single"] #dpad { width: calc(var(--pad) * 1.18); height: calc(var(--pad) * 1.18); }
+#touch[data-controls="single"] .arrows { display: none; }
 .pad .knob { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; margin: -23% 0 0 -23%; border-radius: 50%;
-  background: rgba(59,125,216,0.85); border: 3px solid #fff; transition: transform 0.04s linear; }
-.pad .knob.aim { background: rgba(229,87,46,0.85); }
+  background: rgba(59,125,216,0.7); border: 0; transition: transform 0.04s linear; }
+.pad .knob.aim { background: rgba(229,87,46,0.7); }
 .arrows i { position: absolute; font-style: normal; font-size: calc(14px * var(--ctl-scale)); color: rgba(74,58,34,0.55); }
 .arrows i:nth-child(1) { left: 50%; top: 6%; transform: translateX(-50%); }
 .arrows i:nth-child(2) { right: 6%; top: 50%; transform: translateY(-50%); }
 .arrows i:nth-child(3) { left: 50%; bottom: 6%; transform: translateX(-50%); }
 .arrows i:nth-child(4) { left: 6%; top: 50%; transform: translateY(-50%); }
-.reticle { position: absolute; inset: 22%; border-radius: 50%; border: 3px dashed rgba(74,58,34,0.35); }
+.reticle { position: absolute; inset: 22%; border-radius: 50%; border: 2px dashed rgba(74,58,34,0.22); }
 #fire { pointer-events: auto; width: var(--fire); height: var(--fire); border-radius: 50%;
-  border: 4px solid #fff; background: #e4572e; color: #fff; font-weight: 800; letter-spacing: 1px; font-size: calc(14px * var(--ctl-scale));
-  box-shadow: 0 5px 0 #a63a1c; touch-action: none; cursor: pointer; }
-#fire.down { transform: translateY(4px); box-shadow: 0 1px 0 #a63a1c; background: #f06a40; }
+  border: 0; background: rgba(228,87,46,0.78); color: #fff; font-weight: 800; letter-spacing: 1px; font-size: calc(14px * var(--ctl-scale));
+  box-shadow: none; touch-action: none; cursor: pointer; }
+#fire.down { background: rgba(240,106,64,0.95); transform: scale(0.95); }
 
 /* Banner */
 #banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 6; pointer-events: none;
@@ -103,3 +106,8 @@ ol#score-list li.empty { list-style: none; opacity: 0.5; font-weight: 400; margi
 body.previewing .screen { display: none !important; }
 body.previewing #touch { display: block !important; }
 #preview-bar { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; }
+
+.legend { display: flex; flex-direction: column; gap: 4px; text-align: left; font-size: 13px; border-top: 2px dashed #e0cba0; padding-top: 10px; margin-top: 4px; }
+.legend b { font-size: 13px; opacity: 0.7; }
+.legend span { display: flex; align-items: center; gap: 8px; }
+.legend i { width: 14px; height: 14px; border-radius: 4px; flex: none; border: 2px solid #fff; box-shadow: 0 1px 0 rgba(0,0,0,0.25); }

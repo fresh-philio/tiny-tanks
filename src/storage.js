@@ -19,6 +19,8 @@ export function save(key, value) {
 
 export const DEFAULT_SETTINGS = {
   difficulty: 'mittel',
+  speed: 'normal',
+  controls: 'single', // 'single' = one stick for driving and aiming, 'dual' = separate aim stick
   muted: false,
   aimDots: true,
   scale: 1,
@@ -40,12 +42,15 @@ export function loadScores() {
   return load('scores', { leicht: [], mittel: [], schwer: [] });
 }
 
-export function addScore(diff, entry) {
+// Insert or update a run's entry (identified by id), keep the top 10, return its rank (0-based) or -1.
+export function upsertScore(diff, entry) {
   const all = loadScores();
   const list = all[diff] || [];
-  list.push(entry);
+  const at = list.findIndex((e) => e.id === entry.id);
+  if (at >= 0) list.splice(at, 1);
+  if (entry.score > 0) list.push(entry);
   list.sort((a, b) => b.score - a.score);
   all[diff] = list.slice(0, 10);
   save('scores', all);
-  return all[diff].findIndex((e) => e === entry || (e.score === entry.score && e.date === entry.date));
+  return all[diff].findIndex((e) => e.id === entry.id);
 }

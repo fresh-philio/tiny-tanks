@@ -52,7 +52,7 @@ export function predictBullets(w) {
   const out = [];
   const tmp = {};
   for (const b of w.bullets) {
-    if (!b.alive || b.team !== 'player') continue;
+    if (!b.alive) continue;
     const sim = { x: b.x, z: b.z, vx: b.vx, vz: b.vz };
     const maxBounce = Math.min(d.bounceDepth, 3 - b.bounces);
     let bounces = 0;
@@ -69,14 +69,16 @@ export function predictBullets(w) {
       step++;
       if (step % 2 === 0) pts.push({ x: sim.x, z: sim.z, t: step * h });
     }
-    out.push({ id: b.id, pts });
+    out.push({ id: b.id, owner: b.owner, bounces: b.bounces, pts });
   }
   return out;
 }
 
 function evaluateDodge(w, e, b, dt) {
-  const d = w.diff;
-  const preds = w.predicted;
+  const d = e.p;
+  if (d.dodgeChance <= 0) return;
+  // Ignore the tank's own fresh bullets (they move away from it).
+  const preds = w.predicted.filter((p) => !(p.owner === e.id && p.bounces === 0));
   const seenNow = {};
   let threatened = false;
   for (const p of preds) {
@@ -89,14 +91,15 @@ function evaluateDodge(w, e, b, dt) {
     }
     if (hit) {
       seenNow[p.id] = true;
-      b.threat[p.id] = (b.threat[p.id] || 0) + dt;
-      if (b.threat[p.id] >= d.reaction) threatened = true;
+      if (!(p.id in b.threat)) b.threat[p.id] = { t: 0, react: w.rng() < d.dodgeChance };
+      b.threat[p.id].t += dt;
+      if (b.threat[p.id].react && b.threat[p.id].t >= d.reaction) threatened = true;
     }
   }
   for (const id in b.threat) if (!seenNow[id]) delete b.threat[id];
   if (!threatened) return;
 
-  const speed = d.tankSpeed * 1.15;
+  const speed = d.tankSpeed * w.speedMul * 1.1;
   let best = null;
   let bestScore = -1;
   let stayScore = 0;
@@ -168,7 +171,7 @@ function chooseTarget(w, e, b, hunting) {
 }
 
 export function updateTank(w, e, dt) {
-  const d = w.diff;
+  const d = e.p;
   const P = w.player;
   const b = e.brain;
   const hunting = P.alive && w.outcome !== 'won';
@@ -197,7 +200,7 @@ export function updateTank(w, e, dt) {
     evaluateDodge(w, e, b, 0.1);
   }
   if (b.dodgeDir && w.clock < b.dodgeUntil) {
-    w.drive(e, b.dodgeDir.x, b.dodgeDir.z, d.tankSpeed * 1.15, dt, TANK.hullTurn * 1.4, true);
+    w.drive(e, b.dodgeDir.x, b.dodgeDir.z, d.tankSpeed * 1.1, dt, TANK.hullTurn * 1.4, true);
     return;
   }
   b.dodgeDir = null;

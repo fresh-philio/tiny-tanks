@@ -1,4 +1,4 @@
-# Tiny Tanks v0.1.0
+# Tiny Tanks v0.1.1
 
 3D-Panzerspiel als PWA (Three.js + Vite). Spielzeug-Optik mit Bauklötzen auf Holzboden, Einzelspieler.
 
@@ -20,7 +20,18 @@ Debug-Overlay mit Level-Seed: `?debug=1` an die URL hängen.
 
 ## Steuerung
 - **Desktop:** WASD/Pfeiltasten fahren, Maus zielt, Linksklick (oder Leertaste) schießt, Esc/P Pause.
-- **Handy:** Steuerkreuz + Ziel-Joystick (links), Feuer-Button (rechts). Anordnung, Größe und Abstände unter Einstellungen.
+- **Handy:** Ein Stick zum Fahren und Zielen (Turm folgt der Zugrichtung, Wanne fährt in 4 Richtungen) plus Feuer-Button. Optional zwei Sticks. Seite, Größe und Abstände unter Einstellungen.
+- **Panzer-Tempo** (Langsam/Normal/Schnell) gilt für alle Panzer, Spieler und CPU.
+
+## Gegnertypen
+| Farbe | Typ | Eigenschaft |
+|---|---|---|
+| Braun | Anfänger | langsam, schießt selten, weicht nicht aus |
+| Grau | Standard | ausgewogen |
+| Grün | Flitzer | sehr schnell, feuert oft |
+| Rot | Schwer | eine dicke Kugel, zerstört Stein in einem Treffer |
+
+Bot-Kugeln treffen auch andere Bots (Friendly Fire).
 
 ## Struktur
 - `src/level.js` prozeduraler Generator (seedbasiert, Flood-Fill-Garantie)

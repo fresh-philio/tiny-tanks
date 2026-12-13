@@ -80,27 +80,27 @@ export class Sfx {
     this.tone('square', 220 + Math.random() * 30, 150, 0.025, isPlayer ? 0.05 : 0.025);
   }
 
-  shot(isPlayer) {
+  shot(isPlayer, heavy = false) {
     if (!this.ok) return;
     const v = isPlayer ? 1 : 0.7;
+    if (heavy) {
+      this.tone('sawtooth', 120, 30, 0.35, 0.5);
+      this.noise(0.3, 'lowpass', 1500, 0.7, 0.6, 0, 200);
+    }
     this.tone('sawtooth', 190, 45, 0.22, 0.42 * v);
     this.tone('square', 95, 35, 0.2, 0.3 * v);
     this.noise(0.2, 'lowpass', 2600, 0.7, 0.55 * v, 0, 300);
   }
 
-  // glassy "pling": inharmonic sine partials, rings out
+  // soft, dull "thump" when a bullet bounces off a wall (quiet on purpose)
   pling(final = false) {
     if (!this.ok) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastPling < 0.04) return;
+    if (now - this.lastPling < 0.05) return;
     this.lastPling = now;
-    const scale = [1318.5, 1480, 1568, 1760, 1975.5, 2093];
-    const f = scale[this.pitchIdx++ % scale.length] * (final ? 0.75 : 1);
-    const dur = final ? 0.55 : 0.8;
-    this.tone('sine', f, f, dur, 0.26);
-    this.tone('sine', f * 2.76, f * 2.76, dur * 0.55, 0.12);
-    this.tone('sine', f * 5.4, f * 5.4, dur * 0.25, 0.05);
-    this.noise(0.012, 'highpass', 5000, 1, 0.18);
+    const f = (final ? 95 : 125) + Math.random() * 12;
+    this.tone('sine', f, f * 0.55, 0.085, final ? 0.09 : 0.12);
+    this.noise(0.05, 'lowpass', 380, 0.6, final ? 0.05 : 0.07);
   }
 
   hit(dmg) {
@@ -152,7 +152,7 @@ export class Sfx {
         this.click(ev.team === 'player');
         break;
       case 'shot':
-        this.shot(ev.team === 'player');
+        this.shot(ev.team === 'player', ev.heavy);
         break;
       case 'pling':
         this.pling(ev.final);

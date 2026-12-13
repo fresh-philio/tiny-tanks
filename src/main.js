@@ -1,13 +1,13 @@
 import './style.css';
 import { registerSW } from 'virtual:pwa-register';
 import { Renderer } from './render.js';
-import { World, levelScore } from './sim.js';
+import { World, levelScore, partialScore } from './sim.js';
 import { generateLevel } from './level.js';
 import { Input, applyTouchLayout } from './input.js';
 import { Sfx } from './audio.js';
 import { randomSeed } from './rng.js';
-import { SIM_DT, VERSION, DIFFICULTY_KEYS, DIFFICULTIES, PLAYER } from './config.js';
-import { loadSettings, saveSettings, loadScores, addScore } from './storage.js';
+import { SIM_DT, VERSION, DIFFICULTIES, PLAYER, SPEED_OPTIONS } from './config.js';
+import { loadSettings, saveSettings, loadScores, upsertScore } from './storage.js';
 
 registerSW({ immediate: true });
 
@@ -31,6 +31,7 @@ const game = {
   level: 1,
   seed: 0,
   runScore: 0,
+  runId: null,
   lastLevelScore: 0,
   orientation: 'landscape',
   prevMode: 'menu',
@@ -55,7 +56,7 @@ function currentOrientation() {
 function startIdleBackdrop() {
   const orientation = currentOrientation();
   const lv = generateLevel({ seed: randomSeed(), orientation, level: 3 });
-  game.world = new World(lv, settings.difficulty, { idle: true });
+  game.world = new World(lv, settings.difficulty, { idle: true, speed: settings.speed });
   renderer.setLevel(game.world);
   renderer.resize(window.innerWidth, window.innerHeight);
 }
@@ -65,7 +66,8 @@ function startLevel(seed, level) {
   game.seed = seed;
   game.level = level;
   const lv = generateLevel({ seed, orientation: game.orientation, level });
-  game.world = new World(lv, settings.difficulty);
+  game.world = new World(lv, settings.difficulty, { speed: settings.speed });
+  if (!game.runId) game.runId = Date.now();
   renderer.setLevel(game.world);
   renderer.resize(window.innerWidth, window.innerHeight);
   input.reset();
@@ -77,15 +79,18 @@ function startLevel(seed, level) {
   showBanner(level === 1 && game.runScore === 0 ? 'Los geht\'s!' : 'Level ' + level, 1.3);
 }
 
+// Writes the current run to the highscore list (one entry per run, updated in place).
+function saveRun(extra = 0) {
+  const total = game.runScore + extra;
+  if (!game.runId || total <= 0) return -1;
+  return upsertScore(settings.difficulty, { id: game.runId, score: total, level: game.level, date: Date.now() });
+}
+
 function endRun() {
-  if (game.runScore > 0) {
-    addScore(settings.difficulty, {
-      score: game.runScore,
-      level: game.level,
-      date: Date.now(),
-    });
-  }
+  const w = game.world;
+  if (w && !w.idle && (game.mode === 'playing' || game.mode === 'paused')) saveRun(partialScore(w.stats));
   game.runScore = 0;
+  game.runId = null;
 }
 
 function toMenu() {
@@ -144,8 +149,11 @@ function syncSettingsUi() {
   setSeg('#seg-diff', 'diff', settings.difficulty);
   $('#set-sound').checked = !settings.muted;
   $('#set-aim').checked = settings.aimDots;
+  setSeg('#seg-speed', 'v', settings.speed);
+  setSeg('#seg-controls', 'v', settings.controls);
   setSeg('#seg-side', 'v', settings.stickSide);
   setSeg('#seg-order', 'v', settings.order);
+  $('#seg-order').closest('.row').classList.toggle('hidden', settings.controls === 'single');
   $('#set-scale').value = settings.scale;
   $('#set-gap').value = settings.gap;
   $('#set-margin').value = settings.margin;
@@ -196,6 +204,17 @@ document.addEventListener('click', (ev) => {
     renderScores(t.dataset.diff);
     return;
   }
+  if (t.closest('#seg-speed')) {
+    settings.speed = t.dataset.v;
+    if (game.world) game.world.speedMul = SPEED_OPTIONS[settings.speed].mul;
+    persist();
+    return;
+  }
+  if (t.closest('#seg-controls')) {
+    settings.controls = t.dataset.v;
+    persist();
+    return;
+  }
   if (t.closest('#seg-side')) {
     settings.stickSide = t.dataset.v;
     persist();
@@ -230,6 +249,7 @@ document.addEventListener('click', (ev) => {
   switch (act) {
     case 'play':
       game.runScore = 0;
+      game.runId = Date.now();
       startLevel(randomSeed(), 1);
       break;
     case 'scores':
@@ -304,10 +324,12 @@ function onWon() {
   const s = levelScore(w.stats, w.player.hp);
   game.runScore += s;
   game.lastLevelScore = s;
+  const rank = saveRun(0);
   const time = w.stats.time.toFixed(1);
   $('#win-stats').innerHTML =
-    `Zeit: <b>${time} s</b><br>Treffer: <b>${w.stats.hits}</b><br>Herzen übrig: <b>${w.player.hp} / ${PLAYER.hp}</b><br>` +
-    `Level-Punkte: <b>${s}</b><br>Gesamt: <b>${game.runScore}</b>`;
+    `Zeit: <b>${time} s</b><br>Abschüsse: <b>${w.stats.kills}</b> · Treffer: <b>${w.stats.hits}</b><br>` +
+    `Herzen übrig: <b>${w.player.hp} / ${PLAYER.hp}</b><br>Level-Punkte: <b>${s}</b><br>Gesamt: <b>${game.runScore}</b>` +
+    (rank >= 0 ? `<br>Highscore: <b>Platz ${rank + 1}</b>` : '');
   game.mode = 'ended';
   input.reset();
   $('#banner').classList.add('hidden');
@@ -316,12 +338,14 @@ function onWon() {
 
 function onLost() {
   const w = game.world;
-  const total = game.runScore;
-  const entry = { score: total, level: game.level, date: Date.now() };
+  const partial = partialScore(w.stats);
+  const total = game.runScore + partial;
+  const rank = saveRun(partial);
   $('#lose-stats').innerHTML =
-    `Erreicht: <b>Level ${game.level}</b><br>Gegner zerstört: <b>${w.stats.kills}</b><br>Punkte: <b>${total}</b>`;
-  if (total > 0) addScore(settings.difficulty, entry);
+    `Erreicht: <b>Level ${game.level}</b><br>Gegner zerstört: <b>${w.stats.kills}</b><br>Punkte: <b>${total}</b>` +
+    (rank >= 0 ? `<br>Highscore: <b>Platz ${rank + 1}</b>` : '');
   game.runScore = 0;
+  game.runId = null;
   game.mode = 'ended';
   input.reset();
   $('#banner').classList.add('hidden');

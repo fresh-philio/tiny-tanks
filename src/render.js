@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { CELL } from './level.js';
-import { BULLET } from './config.js';
+import { BULLET, VARIANTS } from './config.js';
 import { mulberry32 } from './rng.js';
 import * as T from './textures.js';
 
-const ENEMY_COLORS = [0x8d6e63, 0x9aa0a6, 0x4caf50, 0xfbc02d, 0xe53935];
+const variantColor = (v) => (VARIANTS[v] || VARIANTS.standard).color;
 const PLAYER_COLOR = 0x2f80ed;
 const BLOCK_H = 0.6;
 const FLOOR_MARGIN = 40;
@@ -27,8 +27,8 @@ export class Renderer {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xf7edd6);
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.5, 400);
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.95));
-    const sun = new THREE.DirectionalLight(0xfff3dc, 0.55);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 2.45));
+    const sun = new THREE.DirectionalLight(0xfff6e6, 1.25);
     sun.position.set(-4, 10, 6);
     this.scene.add(sun);
 
@@ -197,12 +197,12 @@ export class Renderer {
       return m;
     };
     const tg = new THREE.Group();
-    const color = e.kind === 'player' ? PLAYER_COLOR : ENEMY_COLORS[(e.colorIdx || 0) % ENEMY_COLORS.length];
+    const color = e.kind === 'player' ? PLAYER_COLOR : variantColor(e.variant);
     if (e.kind === 'turret') {
       const base = new THREE.Mesh(CYL, mat(0x6b707a));
       base.scale.set(0.36, 0.22, 0.36);
       base.position.y = 0.11;
-      const ring = new THREE.Mesh(CYL, mat(0xd8483f));
+      const ring = new THREE.Mesh(CYL, mat(0x3f5f8a));
       ring.scale.set(0.37, 0.05, 0.37);
       ring.position.y = 0.24;
       tg.position.y = 0.4;
@@ -228,7 +228,8 @@ export class Renderer {
       const dome = new THREE.Mesh(CYL, mat(lighten(color, 0.25)));
       dome.scale.set(0.2, 0.16, 0.2);
       const barrel = new THREE.Mesh(UNIT, mat(0x565b68));
-      barrel.scale.set(0.5, 0.075, 0.075);
+      const heavy = e.variant === 'heavy';
+      barrel.scale.set(heavy ? 0.52 : 0.5, heavy ? 0.12 : 0.075, heavy ? 0.12 : 0.075);
       barrel.position.set(0.3, 0, 0);
       tg.add(dome, barrel);
       root.add(hull, tg);
@@ -293,8 +294,9 @@ export class Renderer {
       live.add(b.id);
       let m = this.bulletMeshes.get(b.id);
       if (!m) {
-        m = new THREE.Mesh(SPHERE, new THREE.MeshLambertMaterial({ color: b.team === 'player' ? 0x203c6e : 0x2b2b2b }));
-        m.scale.setScalar(BULLET.radius * 1.15);
+        const heavyB = b.r > BULLET.radius + 0.01;
+        m = new THREE.Mesh(SPHERE, new THREE.MeshLambertMaterial({ color: b.team === 'player' ? 0x203c6e : heavyB ? 0x7a1c14 : 0x2b2b2b }));
+        m.scale.setScalar(b.r * 1.15);
         this.dynamic.add(m);
         this.bulletMeshes.set(b.id, m);
       }
@@ -395,8 +397,7 @@ export class Renderer {
         break;
       }
       case 'kill': {
-        const color =
-          ev.team === 'player' ? PLAYER_COLOR : ev.kind === 'turret' ? 0x6b707a : ENEMY_COLORS[(ev.colorIdx || 0) % ENEMY_COLORS.length];
+        const color = ev.team === 'player' ? PLAYER_COLOR : ev.kind === 'turret' ? 0x6b707a : variantColor(ev.variant);
         this.burst(ev.x, 0.35, ev.z, color, 20, 3.2, 0.9, 0.13);
         this.burst(ev.x, 0.35, ev.z, 0xffd15c, 8, 2.4, 0.5, 0.09);
         break;

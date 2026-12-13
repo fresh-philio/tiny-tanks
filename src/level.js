@@ -13,6 +13,14 @@ export function enemyCounts(level) {
   };
 }
 
+// Tank variants available per level; each level cycles through a shuffled pool so types mix.
+export function variantPool(level) {
+  if (level <= 1) return ['rookie'];
+  if (level === 2) return ['rookie', 'standard'];
+  if (level === 3) return ['standard', 'rapid', 'rookie'];
+  return ['standard', 'rapid', 'heavy', 'rookie'];
+}
+
 const TURRET_MIN_DIST = 11;
 const TANK_MIN_DIST = 8;
 
@@ -153,6 +161,10 @@ function tryGenerate(rng, w, h, orientation, level, density) {
     for (let x = 0; x < w; x++) if (!grid[idx(x, z)] && !reserved[idx(x, z)]) free.push([x, z]);
   shuffle(rng, free);
 
+  const pool = shuffle(rng, variantPool(level).slice());
+  let vi = 0;
+  const nextVariant = () => pool[vi++ % pool.length];
+
   const place = (type, minDist, maxRow) => {
     for (const [x, z] of free) {
       if (maxRow != null && z > maxRow) continue;
@@ -172,7 +184,7 @@ function tryGenerate(rng, w, h, orientation, level, density) {
         }
         if (open < 2) continue;
       }
-      enemies.push({ type, cx: x, cz: z });
+      enemies.push({ type, cx: x, cz: z, variant: type === 'tank' ? nextVariant() : null });
       return true;
     }
     return false;

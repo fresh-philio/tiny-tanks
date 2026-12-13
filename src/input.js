@@ -1,4 +1,4 @@
-import { clamp } from './math.js';
+import { clamp, angleDiff } from './math.js';
 
 // Collects input from keyboard/mouse (desktop) and on-screen controls (touch).
 // Output of poll(): { moveX, moveZ, aimAngle|null, fire }
@@ -81,16 +81,28 @@ export class Input {
       knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
     };
 
-    // D-pad: 8-way digital movement
+    // Stick. "single": turret follows the drag direction freely, the hull drives in 4 directions
+    // (with hysteresis so it does not flicker at the diagonals). "dual": 8-way driving only.
     const dpadUpdate = (e) => {
       const { dx, dy, len, rad } = stickVec(this.dpadEl, e);
       setKnob(this.dpadKnob, dx, dy, rad);
       if (len < rad * 0.22) {
         this.dpad.x = 0;
         this.dpad.z = 0;
+        this.dpad.card = null;
         return;
       }
       const a = Math.atan2(dy, dx);
+      if (this.root.dataset.controls === 'single') {
+        this.aim.angle = a;
+        const HALF = Math.PI / 2;
+        let c = this.dpad.card;
+        if (c == null || Math.abs(angleDiff(a, c * HALF)) > Math.PI * 0.3) c = ((Math.round(a / HALF) % 4) + 4) % 4;
+        this.dpad.card = c;
+        this.dpad.x = Math.round(Math.cos(c * HALF));
+        this.dpad.z = Math.round(Math.sin(c * HALF));
+        return;
+      }
       const snap = Math.round(a / (Math.PI / 4)) * (Math.PI / 4);
       this.dpad.x = Math.round(Math.cos(snap) * 1000) / 1000;
       this.dpad.z = Math.round(Math.sin(snap) * 1000) / 1000;
@@ -108,7 +120,7 @@ export class Input {
     });
     const dpadEnd = (e) => {
       if (e.pointerId !== this.dpad.id) return;
-      this.dpad = { id: null, x: 0, z: 0 };
+      this.dpad = { id: null, x: 0, z: 0, card: null };
       this.dpadKnob.style.transform = 'translate(0,0)';
     };
     this.dpadEl.addEventListener('pointerup', dpadEnd);
@@ -163,7 +175,7 @@ export class Input {
   reset() {
     this.keys.clear();
     this.mouse.down = false;
-    this.dpad = { id: null, x: 0, z: 0 };
+    this.dpad = { id: null, x: 0, z: 0, card: null };
     this.aim = { id: null, angle: this.aim.angle };
     this.fireBtn = { id: null };
     this.dpadKnob.style.transform = 'translate(0,0)';
@@ -206,4 +218,5 @@ export function applyTouchLayout(root, s) {
   root.style.setProperty('--ctl-gap', s.gap + 'px');
   root.dataset.side = s.stickSide; // 'left' | 'right'
   root.dataset.order = s.order; // 'move-first' | 'aim-first'
+  root.dataset.controls = s.controls; // 'single' | 'dual'
 }

@@ -55,9 +55,13 @@
   <div id="settings" class="screen hidden">
     <div class="card wide">
       <h2>Einstellungen</h2>
+      <div class="row"><span>Panzer-Tempo</span>
+        <div class="seg small" id="seg-speed"><button data-v="langsam">Langsam</button><button data-v="normal">Normal</button><button data-v="schnell">Schnell</button></div></div>
       <label class="row"><span>Ton</span><input type="checkbox" id="set-sound" /></label>
       <label class="row"><span>Zielpunkte anzeigen</span><input type="checkbox" id="set-aim" /></label>
       <h3>Touch-Steuerung</h3>
+      <div class="row"><span>Modus</span>
+        <div class="seg small" id="seg-controls"><button data-v="single">Ein Stick</button><button data-v="dual">Zwei Sticks</button></div></div>
       <div class="row"><span>Sticks</span>
         <div class="seg small" id="seg-side"><button data-v="left">Links</button><button data-v="right">Rechts</button></div></div>
       <div class="row"><span>Reihenfolge</span>
@@ -90,6 +94,13 @@
       <button class="btn" data-act="retry">Level neu starten</button>
       <button class="btn" data-act="settings-pause">Einstellungen</button>
       <button class="btn" data-act="quit">Hauptmenü</button>
+      <div class="legend">
+        <b>Gegnertypen</b>
+        <span><i style="background:#8d6e63"></i>Anfänger: langsam, schießt selten</span>
+        <span><i style="background:#9aa0a6"></i>Standard: ausgewogen</span>
+        <span><i style="background:#43a047"></i>Flitzer: schnell, feuert oft</span>
+        <span><i style="background:#e53935"></i>Schwer: dicke Kugel, bricht Stein sofort</span>
+      </div>
     </div>
   </div>
 

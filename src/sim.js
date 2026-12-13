@@ -1,12 +1,12 @@
 import { CELL } from './level.js';
-import { PLAYER, TANK, TURRET, BULLET, DAMAGE, DIFFICULTIES, START_DELAY } from './config.js';
+import { PLAYER, TANK, TURRET, BULLET, DAMAGE, DIFFICULTIES, VARIANTS, SPEED_OPTIONS, START_DELAY } from './config.js';
 import { angleDiff, rotateToward } from './math.js';
 import { mulberry32 } from './rng.js';
 import { moveBullet } from './bullet.js';
 import { makeBrain, updateTank, updateTurret, scanTurret, predictBullets } from './ai.js';
 
 export class World {
-  constructor(level, difficultyKey = 'mittel', { idle = false } = {}) {
+  constructor(level, difficultyKey = 'mittel', { idle = false, speed = 'normal' } = {}) {
     this.level = level;
     this.w = level.w;
     this.h = level.h;
@@ -18,6 +18,7 @@ export class World {
     this.diffKey = difficultyKey;
     this.diff = DIFFICULTIES[difficultyKey];
     this.idle = idle;
+    this.speedMul = (SPEED_OPTIONS[speed] || SPEED_OPTIONS.normal).mul;
     this.entities = [];
     this.bullets = [];
     this.events = [];
@@ -36,11 +37,29 @@ export class World {
     this.player = this.spawn('player', pl.cx + 0.5, pl.cz + 0.5, pl.facing, 0);
     let ci = 0;
     for (const en of level.enemies) {
-      this.spawn(en.type, en.cx + 0.5, en.cz + 0.5, this.rng() * Math.PI * 2, ci++);
+      this.spawn(en.type, en.cx + 0.5, en.cz + 0.5, this.rng() * Math.PI * 2, ci++, en.variant);
     }
   }
 
-  spawn(kind, x, z, facing, colorIdx) {
+  // Per-tank parameters: difficulty base values scaled by the variant.
+  paramsFor(variantKey) {
+    const d = this.diff;
+    const v = VARIANTS[variantKey] || VARIANTS.standard;
+    return {
+      ...d,
+      variant: variantKey,
+      tankSpeed: d.tankSpeed * v.speed,
+      fireCd: d.fireCd * v.cd,
+      bulletSpeed: d.bulletSpeed * v.bs,
+      maxBullets: v.bullets == null ? d.maxBullets : v.bullets,
+      dodgeChance: Math.min(1, d.dodgeChance * v.dodge),
+      reaction: d.reaction * v.react,
+      aimRate: d.aimRate * v.aim,
+      bullet: v.bullet || null,
+    };
+  }
+
+  spawn(kind, x, z, facing, colorIdx, variant = null) {
     const isTurret = kind === 'turret';
     const e = {
       id: this.nextId++,
@@ -58,6 +77,8 @@ export class World {
       flash: 0,
       trav: 0,
       colorIdx,
+      variant: kind === 'tank' ? variant || 'standard' : null,
+      p: kind === 'tank' ? this.paramsFor(variant || 'standard') : kind === 'turret' ? this.diff : null,
       brain: kind === 'player' ? null : makeBrain(kind, this.rng),
     };
     this.entities.push(e);
@@ -188,7 +209,7 @@ export class World {
     }
     e.hull = rotateToward(e.hull, target, turn * dt);
     const f = Math.max(0, Math.cos(angleDiff(e.hull, target)));
-    const sp = speed * f * (dir < 0 ? 0.75 : 1) * dt * dir;
+    const sp = speed * this.speedMul * f * (dir < 0 ? 0.75 : 1) * dt * dir;
     const moved = this.moveEntity(e, Math.cos(e.hull) * sp, Math.sin(e.hull) * sp);
     e.trav += moved;
     if (e.trav > 0.34) {
@@ -202,11 +223,13 @@ export class World {
   tryFire(e) {
     const isP = e === this.player;
     if (e.cooldown > 0 || !e.alive) return false;
-    const maxB = isP ? PLAYER.maxBullets : this.diff.maxBullets;
+    const prm = isP ? null : e.p || this.diff;
+    const maxB = isP ? PLAYER.maxBullets : prm.maxBullets;
     let n = 0;
     for (const b of this.bullets) if (b.alive && b.owner === e.id) n++;
     if (n >= maxB) return false;
-    const speed = isP ? PLAYER.bulletSpeed : this.diff.bulletSpeed;
+    const speed = isP ? PLAYER.bulletSpeed : prm.bulletSpeed;
+    const heavy = isP ? null : prm.bullet;
     const dx = Math.cos(e.turret);
     const dz = Math.sin(e.turret);
     let off = 0.45;
@@ -220,18 +243,21 @@ export class World {
       vx: dx * speed,
       vz: dz * speed,
       speed,
+      r: heavy ? heavy.radius : BULLET.radius,
+      dmg: heavy ? heavy.dmg : 1,
+      blockDmg: heavy ? heavy.blockDmg : 1,
       bounces: 0,
       age: 0,
       alive: true,
     });
-    e.cooldown = isP ? PLAYER.cooldown : this.diff.fireCd;
-    this.events.push({ type: 'shot', x: e.x + dx * 0.5, z: e.z + dz * 0.5, team: e.team });
+    e.cooldown = isP ? PLAYER.cooldown : prm.fireCd;
+    this.events.push({ type: 'shot', x: e.x + dx * 0.5, z: e.z + dz * 0.5, team: e.team, heavy: !!heavy });
     return true;
   }
 
-  damageBlock(i, j) {
+  damageBlock(i, j, amount = 1) {
     const k = j * this.w + i;
-    this.blockHp[k]--;
+    this.blockHp[k] -= amount;
     if (this.blockHp[k] <= 0) {
       const kind = this.grid[k];
       this.grid[k] = CELL.EMPTY;
@@ -257,6 +283,8 @@ export class World {
         side = 'side';
       }
     }
+    if (e.kind !== 'turret') dmg *= b.dmg || 1;
+    else dmg = Math.min(e.hp, dmg * (b.dmg || 1));
     e.hp = Math.max(0, e.hp - dmg);
     e.flash = 0.18;
     if (b.team === 'player' && e.team === 'enemy') this.stats.hits++;
@@ -264,7 +292,7 @@ export class World {
     if (e.hp <= 0) {
       e.alive = false;
       if (e.team === 'enemy') this.stats.kills++;
-      this.events.push({ type: 'kill', id: e.id, kind: e.kind, x: e.x, z: e.z, team: e.team, colorIdx: e.colorIdx });
+      this.events.push({ type: 'kill', id: e.id, kind: e.kind, x: e.x, z: e.z, team: e.team, colorIdx: e.colorIdx, variant: e.variant });
     }
   }
 
@@ -289,17 +317,15 @@ export class World {
         }
         if (r === 2) {
           b.alive = false;
-          this.damageBlock(out.i, out.j);
+          this.damageBlock(out.i, out.j, b.blockDmg || 1);
           continue;
         }
         for (const e of this.entities) {
           if (!e.alive) continue;
-          if (b.team === 'enemy' && e.team !== 'player') continue;
-          if (e === this.player) {
-            if (this.outcome === 'won') continue;
-            if (b.team === 'player' && (b.bounces < 1 || b.age < 0.15)) continue;
-          }
-          const rr = e.radius + BULLET.radius;
+          if (e === this.player && this.outcome === 'won') continue;
+          // A shooter is only vulnerable to its own bullets after the first bounce.
+          if (e.id === b.owner && (b.bounces < 1 || b.age < 0.15)) continue;
+          const rr = e.radius + b.r;
           const dx = b.x - e.x;
           const dz = b.z - e.z;
           if (dx * dx + dz * dz < rr * rr) {
@@ -388,7 +414,13 @@ export class World {
   }
 }
 
+// Full score for a cleared level.
 export function levelScore(stats, heartsLeft) {
   const timeBonus = Math.max(0, Math.round(90 - stats.time)) * 5;
-  return stats.hits * 100 + heartsLeft * 100 + timeBonus;
+  return stats.kills * 100 + stats.hits * 50 + heartsLeft * 100 + timeBonus;
+}
+
+// Points for an unfinished level (hits and kills only).
+export function partialScore(stats) {
+  return stats.kills * 100 + stats.hits * 50;
 }
