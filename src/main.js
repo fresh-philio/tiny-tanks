@@ -6,7 +6,7 @@ import { generateLevel } from './level.js';
 import { Input, applyTouchLayout } from './input.js';
 import { Sfx } from './audio.js';
 import { randomSeed } from './rng.js';
-import { SIM_DT, VERSION, DIFFICULTIES, PLAYER, SPEED_OPTIONS } from './config.js';
+import { SIM_DT, VERSION, DIFFICULTIES, PLAYER, SPEED_OPTIONS, DUEL_WINS } from './config.js';
 import { loadSettings, saveSettings, loadScores, upsertScore } from './storage.js';
 
 registerSW({ immediate: true });
@@ -26,7 +26,9 @@ const input = new Input({ canvas, renderer, touchRoot });
 const isCoarse = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 const game = {
-  mode: 'menu', // menu | playing | paused
+  mode: 'menu', // menu | playing | paused | ended
+  kind: 'solo', // solo | coop | duel
+  duel: { p1: 0, p2: 0, round: 1 },
   world: null,
   level: 1,
   seed: 0,
@@ -41,7 +43,7 @@ const game = {
 $('#ver').textContent = 'v' + VERSION;
 
 // ---------- screens ----------
-const screens = ['menu', 'settings', 'scores', 'pause', 'win', 'lose'];
+const screens = ['menu', 'twoplayer', 'duel', 'settings', 'scores', 'pause', 'win', 'lose'];
 function show(name) {
   for (const s of screens) $('#' + s).classList.toggle('hidden', s !== name);
 }
@@ -61,12 +63,13 @@ function startIdleBackdrop() {
   renderer.resize(window.innerWidth, window.innerHeight);
 }
 
-function startLevel(seed, level) {
+function startLevel(seed, level, kind = game.kind) {
+  game.kind = kind;
   game.orientation = currentOrientation();
   game.seed = seed;
   game.level = level;
-  const lv = generateLevel({ seed, orientation: game.orientation, level });
-  game.world = new World(lv, settings.difficulty, { speed: settings.speed });
+  const lv = generateLevel({ seed, orientation: game.orientation, level, kind });
+  game.world = new World(lv, settings.difficulty, { speed: settings.speed, kind });
   if (!game.runId) game.runId = Date.now();
   renderer.setLevel(game.world);
   renderer.resize(window.innerWidth, window.innerHeight);
@@ -74,16 +77,25 @@ function startLevel(seed, level) {
   game.mode = 'playing';
   hideAll();
   $('#hud').classList.remove('hidden');
-  $('#touch').classList.toggle('hidden', !isCoarse && !input.touchMode);
+  $('#touch').classList.toggle('hidden', kind !== 'solo' || (!isCoarse && !input.touchMode));
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   updateHud();
-  showBanner(level === 1 && game.runScore === 0 ? 'Los geht\'s!' : 'Level ' + level, 1.3);
+  showBanner(
+    kind === 'duel' ? 'Runde ' + level : level === 1 && game.runScore === 0 ? 'Los geht\'s!' : 'Level ' + level,
+    1.3
+  );
 }
 
 // Writes the current run to the highscore list (one entry per run, updated in place).
+// Highscore lists: per difficulty, separate for 1 player and co-op.
+function scoreKey(mode) {
+  return mode === 'koop' ? 'koop-' + settings.difficulty : settings.difficulty;
+}
+
 function saveRun(extra = 0) {
   const total = game.runScore + extra;
-  if (!game.runId || total <= 0) return -1;
-  return upsertScore(settings.difficulty, { id: game.runId, score: total, level: game.level, date: Date.now() });
+  if (game.kind === 'duel' || !game.runId || total <= 0) return -1;
+  return upsertScore(scoreKey(game.kind === 'coop' ? 'koop' : 'solo'), { id: game.runId, score: total, level: game.level, date: Date.now() });
 }
 
 function endRun() {
@@ -95,6 +107,7 @@ function endRun() {
 
 function toMenu() {
   endRun();
+  game.kind = 'solo';
   game.mode = 'menu';
   game.level = 1;
   $('#hud').classList.add('hidden');
@@ -111,10 +124,22 @@ function showBanner(text, secs) {
   game.bannerTimer = secs;
 }
 
+function updateEnemyPill(w) {
+  const t =
+    game.kind === 'duel'
+      ? `P1 ${game.duel.p1} : ${game.duel.p2} P2`
+      : 'Gegner ' + (w ? w.enemies().length : 0);
+  const el = $('#hud-enemies');
+  if (el.textContent !== t) el.textContent = t;
+}
+
 function updateHud() {
   const w = game.world;
-  $('#hud-level').textContent = 'Level ' + game.level + ' · ' + DIFFICULTIES[settings.difficulty].label;
-  $('#hud-enemies').textContent = 'Gegner ' + (w ? w.enemies().length : 0);
+  $('#hud-level').textContent =
+    game.kind === 'duel'
+      ? 'Duell · Runde ' + game.level
+      : (game.kind === 'coop' ? 'Koop · ' : '') + 'Level ' + game.level + ' · ' + DIFFICULTIES[settings.difficulty].label;
+  updateEnemyPill(w);
   $('#btn-mute').textContent = settings.muted ? '🔇' : '🔊';
   const seed = $('#hud-seed');
   seed.classList.toggle('hidden', !DEBUG);
@@ -150,6 +175,9 @@ function syncSettingsUi() {
   $('#set-sound').checked = !settings.muted;
   $('#set-aim').checked = settings.aimDots;
   setSeg('#seg-speed', 'v', settings.speed);
+  setSeg('#seg-aim2p', 'v', settings.aim2p);
+  input.aim2p = settings.aim2p;
+  renderKeysHelp();
   setSeg('#seg-controls', 'v', settings.controls);
   setSeg('#seg-side', 'v', settings.stickSide);
   $('#set-zone').value = settings.zone;
@@ -171,9 +199,11 @@ function persist() {
   syncSettingsUi();
 }
 
+let scoreMode = 'solo';
 function renderScores(diff, highlight) {
   setSeg('#seg-scorediff', 'diff', diff);
-  const list = loadScores()[diff] || [];
+  setSeg('#seg-scoremode', 'mode', scoreMode);
+  const list = loadScores()[scoreMode === 'koop' ? 'koop-' + diff : diff] || [];
   const ol = $('#score-list');
   ol.innerHTML = '';
   if (!list.length) {
@@ -190,6 +220,16 @@ function renderScores(diff, highlight) {
     if (i === highlight) li.className = 'me';
     ol.appendChild(li);
   });
+}
+
+function renderKeysHelp() {
+  const rot = settings.aim2p === 'rotate';
+  $('#keys-help').innerHTML =
+    '<b>Tasten</b>' +
+    '<span class="p1">Spieler 1</span><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fahren' +
+    (rot ? ' · <kbd>Q</kbd><kbd>E</kbd> Turm drehen' : '') + ' · <kbd>Leertaste</kbd> schießen</span>' +
+    '<span class="p2">Spieler 2</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> fahren' +
+    (rot ? ' · <kbd>,</kbd><kbd>.</kbd> Turm drehen' : '') + ' · <kbd>Enter</kbd> schießen</span>';
 }
 
 const CONTROL_HINTS = {
@@ -211,6 +251,16 @@ document.addEventListener('click', (ev) => {
   }
   if (t.closest('#seg-scorediff') && t.dataset.diff) {
     renderScores(t.dataset.diff);
+    return;
+  }
+  if (t.closest('#seg-scoremode')) {
+    scoreMode = t.dataset.mode;
+    renderScores(document.querySelector('#seg-scorediff .on')?.dataset.diff || settings.difficulty);
+    return;
+  }
+  if (t.closest('#seg-aim2p')) {
+    settings.aim2p = t.dataset.v;
+    persist();
     return;
   }
   if (t.closest('#seg-speed')) {
@@ -256,7 +306,29 @@ document.addEventListener('click', (ev) => {
       game.runId = Date.now();
       startLevel(randomSeed(), 1);
       break;
+    case 'twoplayer':
+      syncSettingsUi();
+      show('twoplayer');
+      break;
+    case 'play-coop':
+      game.runScore = 0;
+      game.runId = Date.now();
+      startLevel(randomSeed(), 1, 'coop');
+      break;
+    case 'play-duel':
+      game.duel = { p1: 0, p2: 0, round: 1 };
+      startLevel(randomSeed(), 1, 'duel');
+      break;
+    case 'duel-next': {
+      const d = game.duel;
+      if (d.p1 >= DUEL_WINS || d.p2 >= DUEL_WINS) game.duel = { p1: 0, p2: 0, round: 1 };
+      else if (!d.replay) d.round++;
+      game.duel.replay = false;
+      startLevel(randomSeed(), game.duel.round, 'duel');
+      break;
+    }
     case 'scores':
+      scoreMode = game.kind === 'coop' ? 'koop' : 'solo';
       renderScores(settings.difficulty);
       show('scores');
       break;
@@ -319,20 +391,25 @@ function handleEvents(world) {
     renderer.handleEvent(ev, world);
     if (ev.type === 'won') onWon();
     else if (ev.type === 'lost') onLost();
+    else if (ev.type === 'p1win' || ev.type === 'p2win' || ev.type === 'draw') onDuelRound(ev.type);
   }
   world.events.length = 0;
 }
 
 function onWon() {
   const w = game.world;
-  const s = levelScore(w.stats, w.player.hp);
+  const hearts = w.players.reduce((n, p) => n + (p.alive ? p.hp : 0), 0);
+  const s = levelScore(w.stats, hearts);
   game.runScore += s;
   game.lastLevelScore = s;
   const rank = saveRun(0);
   const time = w.stats.time.toFixed(1);
   $('#win-stats').innerHTML =
     `Zeit: <b>${time} s</b><br>Abschüsse: <b>${w.stats.kills}</b> · Treffer: <b>${w.stats.hits}</b><br>` +
-    `Herzen übrig: <b>${w.player.hp} / ${PLAYER.hp}</b><br>Level-Punkte: <b>${s}</b><br>Gesamt: <b>${game.runScore}</b>` +
+    (w.players.length > 1
+      ? `Herzen übrig: <b>P1 ${w.players[0].alive ? w.players[0].hp : 0}</b> · <b>P2 ${w.players[1].alive ? w.players[1].hp : 0}</b>`
+      : `Herzen übrig: <b>${w.player.hp} / ${PLAYER.hp}</b>`) +
+    `<br>Level-Punkte: <b>${s}</b><br>Gesamt: <b>${game.runScore}</b>` +
     (rank >= 0 ? `<br>Highscore: <b>Platz ${rank + 1}</b>` : '');
   game.mode = 'ended';
   input.reset();
@@ -356,6 +433,25 @@ function onLost() {
   show('lose');
 }
 
+function onDuelRound(result) {
+  const d = game.duel;
+  if (result === 'p1win') d.p1++;
+  else if (result === 'p2win') d.p2++;
+  d.replay = result === 'draw';
+  const over = d.p1 >= DUEL_WINS || d.p2 >= DUEL_WINS;
+  const who = result === 'p1win' ? 'Spieler 1' : 'Spieler 2';
+  $('#duel-title').textContent = over ? `${who} gewinnt das Match!` : result === 'draw' ? 'Unentschieden' : `${who} gewinnt die Runde`;
+  $('#duel-stats').innerHTML =
+    `Spielstand: <b>P1 ${d.p1} : ${d.p2} P2</b><br>` +
+    (over ? 'Glückwunsch!' : result === 'draw' ? 'Beide gleichzeitig getroffen, die Runde wird wiederholt.' : `Gewinnt, wer zuerst ${DUEL_WINS} Runden holt.`);
+  $('#duel-next').textContent = over ? 'Revanche' : result === 'draw' ? 'Noch mal' : 'Nächste Runde';
+  game.mode = 'ended';
+  input.reset();
+  $('#banner').classList.add('hidden');
+  updateEnemyPill(game.world);
+  show('duel');
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = (now - last) / 1000;
@@ -364,11 +460,12 @@ function frame(now) {
   const w = game.world;
   if (!w) return;
 
+  input.gameplay = game.mode === 'playing';
   if (game.mode === 'playing') {
     acc += dt;
     while (acc >= SIM_DT) {
       acc -= SIM_DT;
-      const inp = input.poll(w.player);
+      const inp = game.kind === 'solo' ? input.poll(w.player) : [input.pollKeys(1), input.pollKeys(2)];
       w.step(SIM_DT, inp);
       handleEvents(w);
       if (game.mode !== 'playing') break;
@@ -377,7 +474,7 @@ function frame(now) {
       game.bannerTimer -= dt;
       if (game.bannerTimer <= 0) $('#banner').classList.add('hidden');
     }
-    $('#hud-enemies').textContent = 'Gegner ' + w.enemies().length;
+    updateEnemyPill(w);
     renderer.sync(w, dt);
   } else if (game.mode === 'menu') {
     w.step(SIM_DT, {});

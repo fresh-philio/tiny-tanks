@@ -6,7 +6,7 @@ import { moveBullet } from './bullet.js';
 import { makeBrain, updateTank, updateTurret, scanTurret, predictBullets } from './ai.js';
 
 export class World {
-  constructor(level, difficultyKey = 'mittel', { idle = false, speed = 'normal' } = {}) {
+  constructor(level, difficultyKey = 'mittel', { idle = false, speed = 'normal', kind = 'solo' } = {}) {
     this.level = level;
     this.w = level.w;
     this.h = level.h;
@@ -18,6 +18,7 @@ export class World {
     this.diffKey = difficultyKey;
     this.diff = DIFFICULTIES[difficultyKey];
     this.idle = idle;
+    this.kind = kind; // 'solo' | 'coop' | 'duel'
     this.speedMul = (SPEED_OPTIONS[speed] || SPEED_OPTIONS.normal).mul;
     this.entities = [];
     this.bullets = [];
@@ -34,7 +35,12 @@ export class World {
     this.predTimer = 0;
 
     const pl = level.player;
-    this.player = this.spawn('player', pl.cx + 0.5, pl.cz + 0.5, pl.facing, 0);
+    this.player = this.spawn('player', pl.cx + 0.5, pl.cz + 0.5, pl.facing, 0, null, kind === 'solo' ? 0 : 1);
+    this.players = [this.player];
+    if (kind !== 'solo' && level.player2) {
+      const p2 = level.player2;
+      this.players.push(this.spawn('player', p2.cx + 0.5, p2.cz + 0.5, p2.facing, 0, null, 2));
+    }
     let ci = 0;
     for (const en of level.enemies) {
       this.spawn(en.type, en.cx + 0.5, en.cz + 0.5, this.rng() * Math.PI * 2, ci++, en.variant);
@@ -59,12 +65,14 @@ export class World {
     };
   }
 
-  spawn(kind, x, z, facing, colorIdx, variant = null) {
+  spawn(kind, x, z, facing, colorIdx, variant = null, pn = 0) {
     const isTurret = kind === 'turret';
     const e = {
       id: this.nextId++,
       kind,
-      team: kind === 'player' ? 'player' : 'enemy',
+      // In a duel the second player is on his own team, so players' bullets hit each other.
+      team: kind === 'player' ? (pn === 2 && this.kind === 'duel' ? 'p2' : 'player') : 'enemy',
+      pn,
       x,
       z,
       hull: facing,
@@ -83,6 +91,23 @@ export class World {
     };
     this.entities.push(e);
     return e;
+  }
+
+  // Nearest living player for CPU tanks (players in line of sight are preferred).
+  targetFor(e) {
+    if (this.outcome === 'won') return null;
+    let best = null;
+    let bk = Infinity;
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      const d = Math.hypot(p.x - e.x, p.z - e.z);
+      const k = d + (this.hasLOS(e.x, e.z, p.x, p.z) ? 0 : 100);
+      if (k < bk) {
+        bk = k;
+        best = p;
+      }
+    }
+    return best;
   }
 
   // ---- grid helpers ----
@@ -221,7 +246,7 @@ export class World {
 
   // ---- shooting ----
   tryFire(e) {
-    const isP = e === this.player;
+    const isP = e.kind === 'player';
     if (e.cooldown > 0 || !e.alive) return false;
     const prm = isP ? null : e.p || this.diff;
     const maxB = isP ? PLAYER.maxBullets : prm.maxBullets;
@@ -246,6 +271,7 @@ export class World {
       r: heavy ? heavy.radius : BULLET.radius,
       dmg: heavy ? heavy.dmg : 1,
       blockDmg: heavy ? heavy.blockDmg : 1,
+      pn: e.pn,
       bounces: 0,
       age: 0,
       alive: true,
@@ -288,11 +314,11 @@ export class World {
     e.hp = Math.max(0, e.hp - dmg);
     e.flash = 0.18;
     if (b.team === 'player' && e.team === 'enemy') this.stats.hits++;
-    this.events.push({ type: 'hit', id: e.id, x: e.x, z: e.z, dmg, side, team: e.team, hp: e.hp });
+    this.events.push({ type: 'hit', id: e.id, x: e.x, z: e.z, dmg, side, team: e.team, hp: e.hp, pn: e.pn });
     if (e.hp <= 0) {
       e.alive = false;
       if (e.team === 'enemy') this.stats.kills++;
-      this.events.push({ type: 'kill', id: e.id, kind: e.kind, x: e.x, z: e.z, team: e.team, colorIdx: e.colorIdx, variant: e.variant });
+      this.events.push({ type: 'kill', id: e.id, kind: e.kind, x: e.x, z: e.z, team: e.team, colorIdx: e.colorIdx, variant: e.variant, pn: e.pn });
     }
   }
 
@@ -322,7 +348,9 @@ export class World {
         }
         for (const e of this.entities) {
           if (!e.alive) continue;
-          if (e === this.player && this.outcome === 'won') continue;
+          if (e.kind === 'player' && this.outcome === 'won') continue;
+          // Co-op: no friendly fire between the two human players (own bounces still hurt).
+          if (this.kind === 'coop' && b.team === 'player' && e.kind === 'player' && e.id !== b.owner) continue;
           // A shooter is only vulnerable to its own bullets after the first bounce.
           if (e.id === b.owner && (b.bounces < 1 || b.age < 0.15)) continue;
           const rr = e.radius + b.r;
@@ -355,10 +383,11 @@ export class World {
   }
 
   // ---- main step ----
+  // input: one object (solo) or an array with one object per player.
   step(dt, input = {}) {
     if (this.state !== 'playing') return;
     this.clock += dt;
-    const P = this.player;
+    const inputs = Array.isArray(input) ? input : [input];
     const active = this.startDelay <= 0;
     if (!active) this.startDelay -= dt;
     else if (!this.idle && !this.outcome) this.stats.time += dt;
@@ -373,15 +402,18 @@ export class World {
       return;
     }
 
-    if (P.alive) {
-      if (input.moveX || input.moveZ) this.drive(P, input.moveX, input.moveZ, PLAYER.speed, dt, PLAYER.hullTurn);
-      if (input.aimAngle != null) P.turret = input.aimAngle;
-      if (input.fire) this.tryFire(P);
-    }
+    this.players.forEach((P, i) => {
+      const inp = inputs[i] || {};
+      if (!P.alive) return;
+      if (inp.moveX || inp.moveZ) this.drive(P, inp.moveX, inp.moveZ, PLAYER.speed, dt, PLAYER.hullTurn);
+      if (inp.aimAngle != null) P.turret = inp.aimAngle;
+      if (inp.turretTurn) P.turret += inp.turretTurn * PLAYER.turretTurn * dt;
+      if (inp.fire) this.tryFire(P);
+    });
 
     if (active) {
       for (const e of this.entities) {
-        if (!e.alive || e === P) continue;
+        if (!e.alive || e.kind === 'player') continue;
         if (e.kind === 'turret') updateTurret(this, e, dt);
         else updateTank(this, e, dt);
       }
@@ -397,7 +429,13 @@ export class World {
     this.entities = this.entities.filter((e) => e.alive);
 
     if (!this.outcome) {
-      if (!P.alive) {
+      const alive = this.players.filter((p) => p.alive);
+      if (this.kind === 'duel') {
+        if (alive.length <= 1) {
+          this.outcome = alive.length === 0 ? 'draw' : alive[0] === this.players[0] ? 'p1win' : 'p2win';
+          this.endTimer = 1.1;
+        }
+      } else if (alive.length === 0) {
         this.outcome = 'lost';
         this.endTimer = 1.0;
       } else if (this.enemies().length === 0) {

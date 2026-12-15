@@ -6,6 +6,9 @@ import * as T from './textures.js';
 
 const variantColor = (v) => (VARIANTS[v] || VARIANTS.standard).color;
 const PLAYER_COLOR = 0x2f80ed;
+const PLAYER2_COLOR = 0xf0508c;
+const playerColor = (pn) => (pn === 2 ? PLAYER2_COLOR : PLAYER_COLOR);
+const chipCss = (pn) => (pn === 2 ? '#f0508c' : '#2f80ed');
 const BLOCK_H = 0.6;
 const FLOOR_MARGIN = 40;
 
@@ -61,14 +64,16 @@ export class Renderer {
     }
 
     // aim dots
-    this.aimDots = [];
-    const dotMat = new THREE.MeshBasicMaterial({ color: 0x2b3a55, transparent: true, opacity: 0.55 });
-    for (let i = 0; i < 9; i++) {
-      const d = new THREE.Mesh(SPHERE, dotMat);
-      d.scale.setScalar(0.045);
-      d.visible = false;
-      this.dynamic.add(d);
-      this.aimDots.push(d);
+    this.aimDots = [[], []]; // one dotted aim line per human player
+    for (const [pi, col] of [[0, 0x2b3a55], [1, 0x8a2a5e]]) {
+      const dotMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55 });
+      for (let i = 0; i < 9; i++) {
+        const d = new THREE.Mesh(SPHERE, dotMat);
+        d.scale.setScalar(0.045);
+        d.visible = false;
+        this.dynamic.add(d);
+        this.aimDots[pi].push(d);
+      }
     }
     this.showAim = true;
   }
@@ -197,7 +202,7 @@ export class Renderer {
       return m;
     };
     const tg = new THREE.Group();
-    const color = e.kind === 'player' ? PLAYER_COLOR : variantColor(e.variant);
+    const color = e.kind === 'player' ? playerColor(e.pn) : variantColor(e.variant);
     if (e.kind === 'turret') {
       const base = new THREE.Mesh(CYL, mat(0x6b707a));
       base.scale.set(0.36, 0.22, 0.36);
@@ -243,18 +248,19 @@ export class Renderer {
     shadow.scale.setScalar(1.25);
     root.add(shadow);
 
-    const hc = T.heartCanvas(e.maxHp);
+    const label = e.kind === 'player' && e.pn ? e.pn : null;
+    const hc = T.heartCanvas(e.maxHp, !!label);
     const tex = new THREE.CanvasTexture(hc);
     tex.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
     sprite.renderOrder = 10;
     sprite.position.y = e.kind === 'turret' ? 0.95 : 0.9;
-    sprite.scale.set(e.maxHp * 0.19, 0.23, 1);
+    sprite.scale.set((e.maxHp + (label ? 1 : 0)) * 0.19, 0.23, 1);
     root.add(sprite);
-    T.drawHearts(hc, e.hp, e.maxHp);
+    T.drawHearts(hc, e.hp, e.maxHp, label, chipCss(e.pn));
 
     this.dynamic.add(root);
-    const rec = { root, tg, mats, sprite, hc, tex, hpDrawn: e.hp, color };
+    const rec = { root, tg, mats, sprite, hc, tex, hpDrawn: e.hp, color, label, chip: chipCss(e.pn) };
     this.ents.set(e.id, rec);
     return rec;
   }
@@ -274,7 +280,7 @@ export class Renderer {
       }
       if (r.hpDrawn !== e.hp) {
         r.hpDrawn = e.hp;
-        T.drawHearts(r.hc, e.hp, e.maxHp);
+        T.drawHearts(r.hc, e.hp, e.maxHp, r.label, r.chip);
         r.tex.needsUpdate = true;
       }
       const f = e.flash > 0 ? 0.55 : 0;
@@ -295,7 +301,7 @@ export class Renderer {
       let m = this.bulletMeshes.get(b.id);
       if (!m) {
         const heavyB = b.r > BULLET.radius + 0.01;
-        m = new THREE.Mesh(SPHERE, new THREE.MeshLambertMaterial({ color: b.team === 'player' ? 0x203c6e : heavyB ? 0x7a1c14 : 0x2b2b2b }));
+        m = new THREE.Mesh(SPHERE, new THREE.MeshLambertMaterial({ color: b.team === 'enemy' ? (heavyB ? 0x7a1c14 : 0x2b2b2b) : b.pn === 2 ? 0x8a2a5e : 0x203c6e }));
         m.scale.setScalar(b.r * 1.15);
         this.dynamic.add(m);
         this.bulletMeshes.set(b.id, m);
@@ -311,25 +317,28 @@ export class Renderer {
     }
 
     // aim dots
-    const P = world.player;
-    const showDots = this.showAim && P.alive && !world.idle && world.state === 'playing';
-    let blockedRay = false;
-    for (let k = 0; k < this.aimDots.length; k++) {
-      const d = this.aimDots[k];
-      if (!showDots || blockedRay) {
-        d.visible = false;
-        continue;
+    for (let pi = 0; pi < 2; pi++) {
+      const P = world.players[pi];
+      const dots = this.aimDots[pi];
+      const showDots = this.showAim && P && P.alive && !world.idle && world.state === 'playing';
+      let blockedRay = false;
+      for (let k = 0; k < dots.length; k++) {
+        const d = dots[k];
+        if (!showDots || blockedRay) {
+          d.visible = false;
+          continue;
+        }
+        const dist = 0.8 + k * 0.45;
+        const x = P.x + Math.cos(P.turret) * dist;
+        const z = P.z + Math.sin(P.turret) * dist;
+        if (world.isSolid(Math.floor(x), Math.floor(z))) {
+          blockedRay = true;
+          d.visible = false;
+          continue;
+        }
+        d.visible = true;
+        d.position.set(x, 0.3, z);
       }
-      const dist = 0.8 + k * 0.45;
-      const x = P.x + Math.cos(P.turret) * dist;
-      const z = P.z + Math.sin(P.turret) * dist;
-      if (world.isSolid(Math.floor(x), Math.floor(z))) {
-        blockedRay = true;
-        d.visible = false;
-        continue;
-      }
-      d.visible = true;
-      d.position.set(x, 0.3, z);
     }
 
     this.updateParticles(dt);
@@ -397,7 +406,7 @@ export class Renderer {
         break;
       }
       case 'kill': {
-        const color = ev.team === 'player' ? PLAYER_COLOR : ev.kind === 'turret' ? 0x6b707a : variantColor(ev.variant);
+        const color = ev.team !== 'enemy' ? playerColor(ev.pn) : ev.kind === 'turret' ? 0x6b707a : variantColor(ev.variant);
         this.burst(ev.x, 0.35, ev.z, color, 20, 3.2, 0.9, 0.13);
         this.burst(ev.x, 0.35, ev.z, 0xffd15c, 8, 2.4, 0.5, 0.09);
         break;

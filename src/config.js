@@ -1,4 +1,4 @@
-export const VERSION = '0.1.2';
+export const VERSION = '0.2.0';
 
 export const SIM_DT = 1 / 60;
 export const START_DELAY = 1.4;
@@ -11,6 +11,7 @@ export const PLAYER = {
   bulletSpeed: 8,
   cooldown: 1.1,
   maxBullets: 3,
+  turretTurn: 3.4, // rad/s when the turret is rotated with keys (two-player mode)
 };
 
 export const TANK = { hp: 6, radius: 0.36, hullTurn: 5.5 };
@@ -94,3 +95,6 @@ export const SPEED_OPTIONS = {
   normal: { label: 'Normal', mul: 1 },
   schnell: { label: 'Schnell', mul: 1.25 },
 };
+
+// Duel: first to this many round wins takes the match.
+export const DUEL_WINS = 3;

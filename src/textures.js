@@ -257,31 +257,40 @@ function heartPath(g, cx, cy, s) {
   g.closePath();
 }
 
-export function drawHearts(c, hp, max) {
+// Hearts row; players in two-player mode get a coloured number chip in front ("1" / "2").
+export function drawHearts(c, hp, max, label = null, chipColor = '#2f80ed') {
   const g = c.getContext('2d');
   g.clearRect(0, 0, c.width, c.height);
-  const cell = c.width / max;
+  const cells = max + (label ? 1 : 0);
+  const cell = c.width / cells;
+  const cy = c.height / 2;
+  let off = 0;
+  if (label) {
+    g.fillStyle = chipColor;
+    g.beginPath();
+    g.arc(cell * 0.5, cy, cell * 0.38, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = '#fff';
+    g.lineWidth = 3;
+    g.stroke();
+    g.fillStyle = '#fff';
+    g.font = `bold ${Math.round(cell * 0.62)}px "Trebuchet MS", Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(String(label), cell * 0.5, cy + 2);
+    off = 1;
+  }
   for (let i = 0; i < max; i++) {
-    const cx = cell * (i + 0.5);
-    const cy = c.height / 2;
+    const cx = cell * (i + off + 0.5);
     heartPath(g, cx, cy, cell * 0.3);
-    if (i < hp) {
-      g.fillStyle = '#e5384f';
-      g.fill();
-      g.strokeStyle = '#fff';
-      g.lineWidth = 3;
-      g.stroke();
-    } else {
-      g.fillStyle = 'rgba(120,110,100,0.55)';
-      g.fill();
-      g.strokeStyle = '#fff';
-      g.lineWidth = 3;
-      g.stroke();
-    }
+    g.fillStyle = i < hp ? '#e5384f' : 'rgba(120,110,100,0.55)';
+    g.fill();
+    g.strokeStyle = '#fff';
+    g.lineWidth = 3;
+    g.stroke();
   }
 }
 
-export function heartCanvas(max) {
-  const c = canvas(max * 40, 48);
-  return c;
+export function heartCanvas(max, withLabel = false) {
+  return canvas((max + (withLabel ? 1 : 0)) * 40, 48);
 }

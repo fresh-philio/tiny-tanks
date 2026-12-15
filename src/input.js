@@ -17,11 +17,14 @@ export class Input {
     this.fireBtn = { id: null };
     this.fireUntil = 0;
     this.zone = 0.45;
+    this.gameplay = false; // true while a round is running (keeps Enter from clicking focused buttons)
+    this.aim2p = 'follow'; // two-player aiming: 'follow' = turret follows driving direction, 'rotate' = keys turn the turret
 
     this.onPause = () => {};
 
     window.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+      if (this.gameplay && e.key === 'Enter') e.preventDefault();
       if (e.repeat) return;
       const k = e.key.toLowerCase();
       if (k === 'escape' || k === 'p') this.onPause();
@@ -191,6 +194,26 @@ export class Input {
     this.dpadKnob.style.transform = 'translate(0,0)';
     this.aimKnob.style.transform = 'translate(0,0)';
     this.fireEl.classList.remove('down');
+  }
+
+  // Keyboard input for one of two local players: P1 = WASD (+ Q/E turret, Space fire),
+  // P2 = arrow keys (+ , and . turret, Enter fire).
+  pollKeys(pn) {
+    const k = this.keys;
+    const m =
+      pn === 1
+        ? { l: 'a', r: 'd', u: 'w', d: 's', tl: 'q', tr: 'e', fire: ' ' }
+        : { l: 'arrowleft', r: 'arrowright', u: 'arrowup', d: 'arrowdown', tl: ',', tr: '.', fire: 'enter' };
+    let mx = (k.has(m.r) ? 1 : 0) - (k.has(m.l) ? 1 : 0);
+    let mz = (k.has(m.d) ? 1 : 0) - (k.has(m.u) ? 1 : 0);
+    if (mx && mz) {
+      mx *= Math.SQRT1_2;
+      mz *= Math.SQRT1_2;
+    }
+    const out = { moveX: mx, moveZ: mz, aimAngle: null, turretTurn: 0, fire: k.has(m.fire) };
+    if (this.aim2p === 'rotate') out.turretTurn = (k.has(m.tr) ? 1 : 0) - (k.has(m.tl) ? 1 : 0);
+    else if (mx || mz) out.aimAngle = Math.atan2(mz, mx);
+    return out;
   }
 
   poll(player) {

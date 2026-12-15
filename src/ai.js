@@ -28,10 +28,10 @@ export function scanTurret(e, dt) {
 
 export function updateTurret(w, e, dt) {
   const d = w.diff;
-  const P = w.player;
+  const P = w.targetFor(e);
   const b = e.brain;
   let los = false;
-  if (P.alive && w.outcome !== 'won') {
+  if (P) {
     const dist = Math.hypot(P.x - e.x, P.z - e.z);
     los = dist <= d.turretRange && w.hasLOS(e.x, e.z, P.x, P.z);
   }
@@ -140,15 +140,15 @@ function evaluateDodge(w, e, b, dt) {
   }
 }
 
-function chooseTarget(w, e, b, hunting) {
+function chooseTarget(w, e, b, P) {
   const ci = Math.floor(e.x);
   const cj = Math.floor(e.z);
   const bfs = w.bfs(ci, cj);
   b.pi = 0;
   b.path = [];
-  if (hunting && w.rng() < 0.45) {
-    const pc = Math.floor(w.player.x);
-    const pj = Math.floor(w.player.z);
+  if (P && w.rng() < 0.45) {
+    const pc = Math.floor(P.x);
+    const pj = Math.floor(P.z);
     const path = w.pathFromBfs(bfs, pc, pj);
     if (path && path.length) {
       b.path = path;
@@ -172,9 +172,9 @@ function chooseTarget(w, e, b, hunting) {
 
 export function updateTank(w, e, dt) {
   const d = e.p;
-  const P = w.player;
+  const P = w.targetFor(e);
   const b = e.brain;
-  const hunting = P.alive && w.outcome !== 'won';
+  const hunting = !!P;
 
   // Aim & shoot
   let los = false;
@@ -216,7 +216,7 @@ export function updateTank(w, e, dt) {
     if (moved < 0.25) b.modeTimer = 0;
   }
   if (b.mode === 'hunt' && hunting && Math.hypot(P.x - e.x, P.z - e.z) < 4.5) b.modeTimer = 0;
-  if (b.modeTimer <= 0 || b.pi >= b.path.length) chooseTarget(w, e, b, hunting);
+  if (b.modeTimer <= 0 || b.pi >= b.path.length) chooseTarget(w, e, b, P);
   if (b.pi < b.path.length) {
     const wp = b.path[b.pi];
     const dx = wp.x - e.x;

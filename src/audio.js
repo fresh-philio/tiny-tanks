@@ -149,10 +149,10 @@ export class Sfx {
   handle(ev, world) {
     switch (ev.type) {
       case 'click':
-        this.click(ev.team === 'player');
+        this.click(ev.team !== 'enemy');
         break;
       case 'shot':
-        this.shot(ev.team === 'player', ev.heavy);
+        this.shot(ev.team !== 'enemy', ev.heavy);
         break;
       case 'pling':
         this.pling(ev.final);
@@ -173,10 +173,15 @@ export class Sfx {
         this.clash();
         break;
       case 'won':
+      case 'p1win':
+      case 'p2win':
         this.win();
         break;
       case 'lost':
         this.lose();
+        break;
+      case 'draw':
+        this.clash();
         break;
       default:
     }

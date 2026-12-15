@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   speed: 'normal',
   controls: 'single', // 'single' = one stick (drive + aim), 'zone' = one stick with aim-only centre, 'fire' = drive stick + aim stick that fires on release
   zone: 0.45, // size of the aim-only centre zone (share of the stick radius) in 'zone' mode
+  aim2p: 'follow', // two-player aiming: 'follow' (turret follows driving direction) | 'rotate' (keys turn the turret)
   muted: false,
   aimDots: true,
   scale: 1,

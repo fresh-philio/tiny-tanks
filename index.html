@@ -40,6 +40,7 @@
       <h1>Tiny Tanks</h1>
       <p class="sub">Spielzeug-Panzer auf Holzboden</p>
       <button class="btn primary" data-act="play">Spielen</button>
+      <button class="btn" data-act="twoplayer">Zwei Spieler</button>
       <div class="seg-label">Schwierigkeit</div>
       <div class="seg" id="seg-diff">
         <button data-diff="leicht">Leicht</button>
@@ -49,6 +50,28 @@
       <button class="btn" data-act="scores">Highscores</button>
       <button class="btn" data-act="settings">Einstellungen</button>
       <p class="ver" id="ver"></p>
+    </div>
+  </div>
+
+  <div id="twoplayer" class="screen hidden">
+    <div class="card wide">
+      <h2>Zwei Spieler</h2>
+      <p class="sub">Lokal an einer Tastatur, gemeinsamer Bildschirm</p>
+      <button class="btn primary" data-act="play-coop">Koop gegen CPU</button>
+      <button class="btn primary" data-act="play-duel">Duell (wer zuerst 3 Runden gewinnt)</button>
+      <div class="seg-label">Zielen</div>
+      <div class="seg small" id="seg-aim2p"><button data-v="follow">Turm folgt Fahrtrichtung</button><button data-v="rotate">Turm separat drehen</button></div>
+      <div class="keys" id="keys-help"></div>
+      <button class="btn" data-act="back">Zurück</button>
+    </div>
+  </div>
+
+  <div id="duel" class="screen hidden">
+    <div class="card">
+      <h2 id="duel-title">Runde vorbei</h2>
+      <div id="duel-stats" class="stats"></div>
+      <button class="btn primary" id="duel-next" data-act="duel-next">Nächste Runde</button>
+      <button class="btn" data-act="quit">Hauptmenü</button>
     </div>
   </div>
 
@@ -77,6 +100,10 @@
   <div id="scores" class="screen hidden">
     <div class="card wide">
       <h2>Highscores</h2>
+      <div class="seg" id="seg-scoremode">
+        <button data-mode="solo">1 Spieler</button>
+        <button data-mode="koop">Koop</button>
+      </div>
       <div class="seg" id="seg-scorediff">
         <button data-diff="leicht">Leicht</button>
         <button data-diff="mittel">Mittel</button>
